@@ -1,0 +1,192 @@
+import {
+  DashboardOutlined,
+  DatabaseOutlined,
+  PercentageOutlined,
+  SettingOutlined,
+  ShoppingOutlined,
+  TeamOutlined,
+  ToolOutlined,
+} from '@ant-design/icons';
+import type { ReactNode } from 'react';
+import type { Workspace } from './workspaces';
+
+export interface NavItem {
+  /** Path relative to the workspace root, e.g. "dashboard". Groups have no path. */
+  key: string;
+  label: string;
+  icon?: ReactNode;
+  path?: string;
+  /** Permission needed to see the item (UI only; the server checks every request). */
+  permission?: string;
+  children?: readonly NavItem[];
+}
+
+/** Settings pages under /t/:tenantSlug/management/settings/. Also drives the route table. */
+export const SETTINGS_PAGES = [
+  { key: 'settings/sessions', label: 'Sessions', path: 'settings/sessions' },
+  { key: 'settings/password', label: 'Change password', path: 'settings/password' },
+  {
+    key: 'settings/branches',
+    label: 'Branches',
+    path: 'settings/branches',
+    permission: 'org.branch.view',
+  },
+  {
+    key: 'settings/business-entities',
+    label: 'Business entities',
+    path: 'settings/business-entities',
+    permission: 'org.entity.view',
+  },
+  { key: 'settings/roles', label: 'Roles', path: 'settings/roles', permission: 'team.role.view' },
+] as const satisfies readonly NavItem[];
+
+export type SettingsPageKey = (typeof SETTINGS_PAGES)[number]['key'];
+
+/**
+ * Sidebar menu per workspace. Only pages that exist are listed; modules are added here
+ * as they are built (docs/12-roadmap.md).
+ */
+const OVERVIEW: NavItem = {
+  key: 'dashboard',
+  label: 'Overview',
+  icon: <DashboardOutlined />,
+  path: 'dashboard',
+};
+
+const SYSTEM: NavItem = {
+  key: 'system',
+  label: 'System',
+  icon: <ToolOutlined />,
+  children: [{ key: 'system/status', label: 'Status', path: 'system/status' }],
+};
+
+const SETTINGS: NavItem = {
+  key: 'settings',
+  label: 'Settings',
+  icon: <SettingOutlined />,
+  children: SETTINGS_PAGES,
+};
+
+const CATALOGUE: NavItem = {
+  key: 'catalog',
+  label: 'Catalogue',
+  icon: <ShoppingOutlined />,
+  children: [
+    {
+      key: 'catalog/products',
+      label: 'Products',
+      path: 'catalog/products',
+      permission: 'products.product.view',
+    },
+    {
+      key: 'catalog/categories',
+      label: 'Categories',
+      path: 'catalog/categories',
+      permission: 'products.product.view',
+    },
+    {
+      key: 'catalog/brands',
+      label: 'Brands',
+      path: 'catalog/brands',
+      permission: 'products.product.view',
+    },
+    {
+      key: 'catalog/units',
+      label: 'Units',
+      path: 'catalog/units',
+      permission: 'products.product.view',
+    },
+    {
+      key: 'catalog/tax-classes',
+      label: 'Tax classes',
+      path: 'catalog/tax-classes',
+      permission: 'products.product.view',
+    },
+  ],
+};
+
+const CUSTOMERS: NavItem = {
+  key: 'customers-section',
+  label: 'Customers',
+  icon: <TeamOutlined />,
+  children: [
+    {
+      key: 'customers',
+      label: 'Customers',
+      path: 'customers',
+      permission: 'customers.customer.view',
+    },
+    {
+      key: 'customer-groups',
+      label: 'Groups',
+      path: 'customer-groups',
+      permission: 'customers.customer.view',
+    },
+  ],
+};
+
+const PRICING: NavItem = {
+  key: 'pricing',
+  label: 'Pricing',
+  icon: <PercentageOutlined />,
+  children: [
+    {
+      key: 'pricing/price-lists',
+      label: 'Price lists',
+      path: 'pricing/price-lists',
+      permission: 'pricing.price.view',
+    },
+    {
+      key: 'pricing/price-groups',
+      label: 'Price groups',
+      path: 'pricing/price-groups',
+      permission: 'pricing.price.view',
+    },
+    {
+      key: 'pricing/check',
+      label: 'Price check',
+      path: 'pricing/check',
+      permission: 'pricing.price.view',
+    },
+  ],
+};
+
+/** Imports and exports are private to the user; each page checks per-kind permissions. */
+const DATA: NavItem = {
+  key: 'data',
+  label: 'Import & export',
+  icon: <DatabaseOutlined />,
+  children: [
+    { key: 'data/imports', label: 'Imports', path: 'data/imports' },
+    { key: 'data/exports', label: 'Exports', path: 'data/exports' },
+  ],
+};
+
+/** Retail and bulk counters look things up; setup lives in management. */
+const LOOKUPS: readonly NavItem[] = [
+  { ...CATALOGUE, children: CATALOGUE.children?.slice(0, 1) },
+  { ...CUSTOMERS, children: CUSTOMERS.children?.slice(0, 1) },
+];
+
+export const NAVIGATION: Readonly<Record<Workspace, readonly NavItem[]>> = {
+  retail: [OVERVIEW, ...LOOKUPS, SYSTEM],
+  bulk: [OVERVIEW, ...LOOKUPS, SYSTEM],
+  management: [OVERVIEW, CATALOGUE, CUSTOMERS, PRICING, DATA, SETTINGS, SYSTEM],
+};
+
+/** Removes items the user may not see, and groups left without children. */
+export function visibleNavItems(
+  items: readonly NavItem[],
+  can: (permission: string) => boolean,
+): NavItem[] {
+  return items.flatMap((item): NavItem[] => {
+    if (item.permission !== undefined && !can(item.permission)) {
+      return [];
+    }
+    if (item.children === undefined) {
+      return [item];
+    }
+    const children = visibleNavItems(item.children, can);
+    return children.length === 0 ? [] : [{ ...item, children }];
+  });
+}

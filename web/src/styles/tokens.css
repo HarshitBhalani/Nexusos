@@ -1,0 +1,82 @@
+/*
+ * NexusOS design tokens.
+ * Source of truth for colours, type, spacing and shape. Mirrored into the Ant Design
+ * theme in src/styles/antdTheme.ts — change both together.
+ */
+:root {
+  /* Brand */
+  --nx-color-primary: #3730a3; /* deep indigo */
+  --nx-color-primary-hover: #4338ca;
+  --nx-color-primary-soft: #eceafd;
+  --nx-color-accent: #0f9d8f; /* teal */
+  --nx-color-accent-soft: #dcf5f1;
+
+  /* Warm neutrals */
+  --nx-color-bg: #faf8f5;
+  --nx-color-surface: #ffffff;
+  --nx-color-surface-muted: #f3efe9;
+  --nx-color-border: #e7e2da;
+  --nx-color-text: #1f1b16;
+  --nx-color-text-muted: #6b635a;
+
+  /* Status */
+  --nx-color-success: #16a34a;
+  --nx-color-warning: #d97706;
+  --nx-color-danger: #dc2626;
+  --nx-color-info: #2563eb;
+
+  /* Typography */
+  --nx-font-family:
+    'Inter Variable', Inter, ui-sans-serif, system-ui, -apple-system, 'Segoe UI', Roboto,
+    'Helvetica Neue', Arial, sans-serif;
+  --nx-font-family-mono: ui-monospace, 'SFMono-Regular', Consolas, 'Liberation Mono', monospace;
+  --nx-font-size-sm: 12px;
+  --nx-font-size-md: 14px;
+  --nx-font-size-lg: 16px;
+  --nx-font-size-xl: 20px;
+  --nx-font-size-2xl: 24px;
+
+  /* Spacing (8px grid) */
+  --nx-space-1: 4px;
+  --nx-space-2: 8px;
+  --nx-space-3: 12px;
+  --nx-space-4: 16px;
+  --nx-space-5: 24px;
+  --nx-space-6: 32px;
+  --nx-space-7: 48px;
+
+  /* Shape & depth */
+  --nx-radius-sm: 6px;
+  --nx-radius-md: 10px;
+  --nx-radius-lg: 14px;
+  --nx-shadow-sm: 0 1px 2px rgb(31 27 22 / 6%);
+  --nx-shadow-md: 0 4px 16px rgb(31 27 22 / 8%);
+
+  /* Layout */
+  --nx-header-height: 56px;
+  --nx-sider-width: 240px;
+  --nx-sider-collapsed-width: 72px;
+}
+
+:root[data-theme='dark'] {
+  --nx-color-primary: #8b87f0;
+  --nx-color-primary-hover: #a5a2f5;
+  --nx-color-primary-soft: #26244a;
+  --nx-color-accent: #2dd4bf;
+  --nx-color-accent-soft: #123b36;
+
+  --nx-color-bg: #15130f;
+  --nx-color-surface: #1e1b17;
+  --nx-color-surface-muted: #26221d;
+  --nx-color-border: #34302a;
+  --nx-color-text: #f3efe8;
+  --nx-color-text-muted: #a59d92;
+
+  --nx-color-success: #4ade80;
+  --nx-color-warning: #fbbf24;
+  --nx-color-danger: #f87171;
+  --nx-color-info: #60a5fa;
+
+  --nx-shadow-sm: 0 1px 2px rgb(0 0 0 / 40%);
+  --nx-shadow-md: 0 4px 16px rgb(0 0 0 / 45%);
+}

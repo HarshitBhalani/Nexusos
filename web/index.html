@@ -1,0 +1,35 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <link rel="icon" type="image/svg+xml" href="/favicon.svg" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <meta name="color-scheme" content="light dark" />
+    <title>NexusOS</title>
+    <script>
+      // Applies the cached theme before first paint to avoid a light/dark flash.
+      // Must stay in sync with THEME_STORAGE_KEY and the persisted shape in src/stores/themeStore.ts.
+      (function () {
+        var pref = 'system';
+        try {
+          var raw = localStorage.getItem('nx-theme');
+          if (raw) {
+            var parsed = JSON.parse(raw);
+            var p = parsed && parsed.state && parsed.state.preference;
+            if (p === 'light' || p === 'dark' || p === 'system') pref = p;
+          }
+        } catch (e) {}
+        var dark =
+          pref === 'dark' ||
+          (pref === 'system' && window.matchMedia('(prefers-color-scheme: dark)').matches);
+        var root = document.documentElement;
+        root.dataset.theme = dark ? 'dark' : 'light';
+        root.style.colorScheme = dark ? 'dark' : 'light';
+      })();
+    </script>
+  </head>
+  <body>
+    <div id="root"></div>
+    <script type="module" src="/src/main.tsx"></script>
+  </body>
+</html>

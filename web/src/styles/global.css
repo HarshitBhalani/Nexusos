@@ -1,0 +1,94 @@
+*,
+*::before,
+*::after {
+  box-sizing: border-box;
+}
+
+html,
+body,
+#root {
+  height: 100%;
+}
+
+body {
+  margin: 0;
+  font-family: var(--nx-font-family);
+  font-size: var(--nx-font-size-md);
+  color: var(--nx-color-text);
+  background: var(--nx-color-bg);
+  -webkit-font-smoothing: antialiased;
+}
+
+/* Money, quantities and IDs line up in columns. */
+.nx-numeric {
+  font-variant-numeric: tabular-nums;
+}
+
+.nx-mono {
+  font-family: var(--nx-font-family-mono);
+}
+
+.nx-skip-link {
+  position: absolute;
+  left: var(--nx-space-2);
+  top: -48px;
+  z-index: 1000;
+  padding: var(--nx-space-2) var(--nx-space-3);
+  border-radius: var(--nx-radius-sm);
+  background: var(--nx-color-primary);
+  color: #fff;
+}
+
+.nx-skip-link:focus {
+  top: var(--nx-space-2);
+}
+
+.nx-plain-list {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.nx-plain-list > li {
+  padding: var(--nx-space-2) 0;
+  border-bottom: 1px solid var(--nx-color-border);
+}
+
+.nx-plain-list > li:last-child {
+  border-bottom: none;
+}
+
+/* Visually hidden but read by screen readers. */
+.nx-sr-only {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  padding: 0;
+  margin: -1px;
+  overflow: hidden;
+  clip: rect(0, 0, 0, 0);
+  white-space: nowrap;
+  border: 0;
+}
+
+/* NxDataTable bulk action bar */
+.nx-bulk-bar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--nx-space-3);
+  margin-bottom: var(--nx-space-3);
+  padding: var(--nx-space-2) var(--nx-space-3);
+  border-radius: var(--nx-radius-sm);
+  background: var(--nx-color-primary-soft);
+}
+
+/* Product thumbnails in lists */
+.nx-thumb {
+  width: 40px;
+  height: 40px;
+  border-radius: var(--nx-radius-sm);
+  object-fit: cover;
+  background: var(--nx-color-surface-muted);
+  display: block;
+}

@@ -1,0 +1,75 @@
+import { z } from 'zod';
+
+/** Response schemas from server/api/openapi.yaml (v0.2.0). */
+
+export const tenantStatusSchema = z.enum(['onboarding', 'active', 'suspended', 'closed']);
+
+export const tenantSummarySchema = z.object({
+  id: z.string(),
+  name: z.string(),
+  slug: z.string(),
+  status: tenantStatusSchema,
+});
+export type TenantSummary = z.infer<typeof tenantSummarySchema>;
+
+export const userSchema = z.object({
+  id: z.string(),
+  name: z.string(),
+  email: z.string(),
+  phone: z.string().nullable(),
+  email_verified: z.boolean(),
+});
+export type User = z.infer<typeof userSchema>;
+
+export const membershipSchema = z.object({
+  membership_id: z.string(),
+  tenant: tenantSummarySchema,
+  roles: z.array(z.object({ key: z.string(), name: z.string() })),
+  is_owner: z.boolean(),
+});
+export type Membership = z.infer<typeof membershipSchema>;
+
+export const authSessionSchema = z.object({
+  access_token: z.string().min(1),
+  token_type: z.literal('Bearer'),
+  expires_at: z.string(),
+  session_id: z.string(),
+  user: userSchema,
+  tenant: tenantSummarySchema.nullable(),
+  memberships: z.array(membershipSchema),
+});
+export type AuthSession = z.infer<typeof authSessionSchema>;
+
+export const registrationSchema = z.object({
+  registration_id: z.string(),
+  email: z.string(),
+  resend_available_at: z.string(),
+  code_expires_at: z.string(),
+});
+export type Registration = z.infer<typeof registrationSchema>;
+
+export const themeSchema = z.enum(['light', 'dark', 'system']);
+
+export const preferencesSchema = z.object({
+  theme: themeSchema,
+  language: z.string(),
+});
+export type Preferences = z.infer<typeof preferencesSchema>;
+
+export const myPermissionsSchema = z.object({
+  permissions: z.array(z.string()),
+  is_owner: z.boolean(),
+  all_branches: z.boolean(),
+  branch_ids: z.array(z.string()),
+});
+export type MyPermissions = z.infer<typeof myPermissionsSchema>;
+
+export const sessionSchema = z.object({
+  id: z.string(),
+  user_agent: z.string().nullable(),
+  ip: z.string().nullable(),
+  created_at: z.string(),
+  last_seen_at: z.string(),
+  current: z.boolean(),
+});
+export type Session = z.infer<typeof sessionSchema>;

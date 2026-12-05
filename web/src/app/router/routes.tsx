@@ -1,0 +1,226 @@
+import type { ComponentType } from 'react';
+import { Navigate, type RouteObject } from 'react-router';
+import { RequirePermission } from '@/components/access/Can';
+import { RouteErrorBoundary } from '@/components/feedback/RouteErrorBoundary';
+import { SETTINGS_PAGES, type SettingsPageKey } from '@/constants/navigation';
+import { WORKSPACE_INFO, isWorkspace } from '@/constants/workspaces';
+import { BrandsPage, UnitsPage } from '@/modules/catalog/pages/BrandsUnitsPages';
+import { CategoriesPage } from '@/modules/catalog/pages/CategoriesPage';
+import { ProductCreatePage } from '@/modules/catalog/pages/ProductCreatePage';
+import { ProductDetailPage } from '@/modules/catalog/pages/ProductDetailPage';
+import { ProductsPage } from '@/modules/catalog/pages/ProductsPage';
+import { TaxClassesPage } from '@/modules/catalog/pages/TaxClassesPage';
+import { CustomerDetailPage } from '@/modules/customers/pages/CustomerDetailPage';
+import { CustomerCreatePage, CustomerEditPage } from '@/modules/customers/pages/CustomerFormPage';
+import { CustomerGroupsPage } from '@/modules/customers/pages/CustomerGroupsPage';
+import { CustomersPage } from '@/modules/customers/pages/CustomersPage';
+import { ExportsPage } from '@/modules/dataio/pages/ExportsPage';
+import { ImportDetailPage } from '@/modules/dataio/pages/ImportDetailPage';
+import { ImportsPage } from '@/modules/dataio/pages/ImportsPage';
+import { PriceCheckPage } from '@/modules/pricing/pages/PriceCheckPage';
+import { PriceGroupDetailPage, PriceGroupsPage } from '@/modules/pricing/pages/PriceGroupsPage';
+import { PriceListDetailPage, PriceListsPage } from '@/modules/pricing/pages/PriceListsPage';
+import { AuthLayout } from '@/modules/auth/layouts/AuthLayout';
+import { ForgotPasswordPage } from '@/modules/auth/pages/ForgotPasswordPage';
+import { LoginPage } from '@/modules/auth/pages/LoginPage';
+import { RegisterPage } from '@/modules/auth/pages/RegisterPage';
+import { ResetPasswordPage } from '@/modules/auth/pages/ResetPasswordPage';
+import { VerifyRegistrationPage } from '@/modules/auth/pages/VerifyRegistrationPage';
+import { ErrorCodePage, NotFoundPage } from '@/modules/errors/pages/ErrorCodePage';
+import { BranchesPage } from '@/modules/settings/pages/BranchesPage';
+import { BusinessEntitiesPage } from '@/modules/settings/pages/BusinessEntitiesPage';
+import { ChangePasswordPage } from '@/modules/settings/pages/ChangePasswordPage';
+import { RolesPage } from '@/modules/settings/pages/RolesPage';
+import { SessionsPage } from '@/modules/settings/pages/SessionsPage';
+import { SettingsLayout } from '@/modules/settings/SettingsLayout';
+import { SystemStatusPage } from '@/modules/system/pages/SystemStatusPage';
+import { WorkspaceOverviewPage } from '@/modules/workspace/pages/WorkspaceOverviewPage';
+import { HomeRedirect } from '../guards/HomeRedirect';
+import { RequireAuth } from '../guards/RequireAuth';
+import { requireWorkspace } from '../guards/requireWorkspace';
+import { TenantGate } from '../guards/TenantGate';
+import { AppShell } from '../layouts/AppShell';
+import { RootLayout } from '../layouts/RootLayout';
+import type { RouteHandle } from './routeHandle';
+
+const workspaceHandle: RouteHandle = {
+  workspace: true,
+  breadcrumb: (params) =>
+    isWorkspace(params.workspace) ? WORKSPACE_INFO[params.workspace].label : 'Workspace',
+};
+
+/** A workspace page gated by a permission (UI only; the server checks every request). */
+function page(
+  path: string,
+  Page: ComponentType,
+  breadcrumb: string,
+  permission?: string,
+  children?: RouteObject[],
+): RouteObject {
+  const gated = (
+    <RequirePermission permission={permission}>
+      <Page />
+    </RequirePermission>
+  );
+  const handle = { breadcrumb, workspace: true, permission } satisfies RouteHandle;
+  if (children === undefined) {
+    return { path, element: gated, handle };
+  }
+  // A list page with child pages: the list is the index route, so its breadcrumb links back.
+  return { path, handle, children: [{ index: true, element: gated }, ...children] };
+}
+
+const PRODUCT_VIEW = 'products.product.view';
+const CUSTOMER_VIEW = 'customers.customer.view';
+const PRICE_VIEW = 'pricing.price.view';
+
+/** Catalogue, customers and import/export pages (docs/12-roadmap.md, Phase 3). */
+const masterDataRoutes: RouteObject[] = [
+  {
+    path: 'catalog',
+    handle: { breadcrumb: 'Catalogue', workspace: true } satisfies RouteHandle,
+    children: [
+      { index: true, element: <Navigate to="products" replace /> },
+      page('products', ProductsPage, 'Products', PRODUCT_VIEW, [
+        page('new', ProductCreatePage, 'New product', 'products.product.manage'),
+        page(':productId', ProductDetailPage, 'Product', PRODUCT_VIEW),
+      ]),
+      page('categories', CategoriesPage, 'Categories', PRODUCT_VIEW),
+      page('brands', BrandsPage, 'Brands', PRODUCT_VIEW),
+      page('units', UnitsPage, 'Units', PRODUCT_VIEW),
+      page('tax-classes', TaxClassesPage, 'Tax classes', PRODUCT_VIEW),
+    ],
+  },
+  page('customers', CustomersPage, 'Customers', CUSTOMER_VIEW, [
+    page('new', CustomerCreatePage, 'New customer', 'customers.customer.create'),
+    page(':customerId', CustomerDetailPage, 'Customer', CUSTOMER_VIEW),
+    page(':customerId/edit', CustomerEditPage, 'Edit customer', 'customers.customer.edit'),
+  ]),
+  page('customer-groups', CustomerGroupsPage, 'Customer groups', CUSTOMER_VIEW),
+  {
+    path: 'pricing',
+    handle: { breadcrumb: 'Pricing', workspace: true } satisfies RouteHandle,
+    children: [
+      { index: true, element: <Navigate to="price-lists" replace /> },
+      page('price-lists', PriceListsPage, 'Price lists', PRICE_VIEW, [
+        page(':listId', PriceListDetailPage, 'Price list', PRICE_VIEW),
+      ]),
+      page('price-groups', PriceGroupsPage, 'Price groups', PRICE_VIEW, [
+        page(':groupId', PriceGroupDetailPage, 'Price group', PRICE_VIEW),
+      ]),
+      page('check', PriceCheckPage, 'Price check', PRICE_VIEW),
+    ],
+  },
+  {
+    path: 'data',
+    handle: { breadcrumb: 'Import & export', workspace: true } satisfies RouteHandle,
+    children: [
+      { index: true, element: <Navigate to="imports" replace /> },
+      page('imports', ImportsPage, 'Imports', undefined, [
+        page(':importId', ImportDetailPage, 'Import'),
+      ]),
+      page('exports', ExportsPage, 'Exports'),
+    ],
+  },
+];
+
+const SETTINGS_COMPONENTS: Readonly<Record<SettingsPageKey, ComponentType>> = {
+  'settings/sessions': SessionsPage,
+  'settings/password': ChangePasswordPage,
+  'settings/branches': BranchesPage,
+  'settings/business-entities': BusinessEntitiesPage,
+  'settings/roles': RolesPage,
+};
+
+/** Settings routes come from SETTINGS_PAGES, so the sidebar and the page gate share one permission. */
+const settingsRoutes: RouteObject[] = SETTINGS_PAGES.map((page) => {
+  const Page = SETTINGS_COMPONENTS[page.key];
+  const permission = 'permission' in page ? page.permission : undefined;
+  return {
+    path: page.path.replace(/^settings\//, ''),
+    element: (
+      <RequirePermission permission={permission}>
+        <Page />
+      </RequirePermission>
+    ),
+    handle: { breadcrumb: page.label, workspace: true, permission } satisfies RouteHandle,
+  };
+});
+
+/**
+ * Route tree. URL shape: /t/:tenantSlug/:workspace/... (docs/03-frontend-architecture.md).
+ * Tenant and workspace live in the URL so back/forward, refresh and deep links work.
+ */
+export const appRoutes: RouteObject[] = [
+  {
+    path: '/',
+    element: <RootLayout />,
+    errorElement: <RouteErrorBoundary />,
+    children: [
+      { path: 'error/:code', element: <ErrorCodePage /> },
+      {
+        element: <AuthLayout />,
+        children: [
+          { path: 'login', element: <LoginPage /> },
+          { path: 'register', element: <RegisterPage /> },
+          { path: 'register/verify', element: <VerifyRegistrationPage /> },
+          { path: 'forgot-password', element: <ForgotPasswordPage /> },
+          { path: 'reset-password', element: <ResetPasswordPage /> },
+        ],
+      },
+      {
+        element: <RequireAuth />,
+        children: [
+          { index: true, element: <HomeRedirect /> },
+          {
+            path: 't/:tenantSlug',
+            element: <TenantGate />,
+            children: [
+              { index: true, element: <Navigate to="management/dashboard" replace /> },
+              {
+                path: ':workspace',
+                loader: requireWorkspace,
+                element: <AppShell />,
+                handle: workspaceHandle,
+                children: [
+                  {
+                    // Pathless route so page errors render inside the shell, keeping navigation usable.
+                    errorElement: <RouteErrorBoundary />,
+                    children: [
+                      { index: true, element: <Navigate to="dashboard" replace /> },
+                      {
+                        path: 'dashboard',
+                        element: <WorkspaceOverviewPage />,
+                        handle: { breadcrumb: 'Overview', workspace: true } satisfies RouteHandle,
+                      },
+                      ...masterDataRoutes,
+                      {
+                        path: 'settings',
+                        element: <SettingsLayout />,
+                        handle: { breadcrumb: 'Settings', workspace: true } satisfies RouteHandle,
+                        children: [
+                          { index: true, element: <Navigate to="sessions" replace /> },
+                          ...settingsRoutes,
+                        ],
+                      },
+                      {
+                        path: 'system/status',
+                        element: <SystemStatusPage />,
+                        handle: {
+                          breadcrumb: 'System status',
+                          workspace: true,
+                        } satisfies RouteHandle,
+                      },
+                      { path: '*', element: <NotFoundPage /> },
+                    ],
+                  },
+                ],
+              },
+            ],
+          },
+        ],
+      },
+      { path: '*', element: <NotFoundPage /> },
+    ],
+  },
+];
