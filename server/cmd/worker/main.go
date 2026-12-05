@@ -1,0 +1,177 @@
+// Command worker processes background tasks (email, maintenance, imports,
+// exports).
+//
+// It connects to Postgres twice: as a role in nexus_platform (DATABASE_URL)
+// for maintenance, and as a role in nexus_app (TENANT_DATABASE_URL) for
+// tenant data jobs, which then run under row-level security exactly like the
+// API, as the user who requested them.
+package main
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"log/slog"
+	"os"
+	"os/signal"
+	"syscall"
+	"time"
+
+	"github.com/hibiken/asynq"
+	"github.com/jackc/pgx/v5/pgxpool"
+
+	"github.com/nexusos/nexusos/server/internal/modules/catalog"
+	"github.com/nexusos/nexusos/server/internal/modules/customers"
+	"github.com/nexusos/nexusos/server/internal/modules/dataio"
+	"github.com/nexusos/nexusos/server/internal/modules/files"
+	"github.com/nexusos/nexusos/server/internal/modules/pricing"
+	"github.com/nexusos/nexusos/server/internal/platform/config"
+	"github.com/nexusos/nexusos/server/internal/platform/database"
+	"github.com/nexusos/nexusos/server/internal/platform/jobs"
+	"github.com/nexusos/nexusos/server/internal/platform/logger"
+	"github.com/nexusos/nexusos/server/internal/platform/mailer"
+	"github.com/nexusos/nexusos/server/internal/platform/storage"
+)
+
+const serviceName = "nexusos-worker"
+
+func main() {
+	if err := run(); err != nil {
+		fmt.Fprintln(os.Stderr, "fatal:", err)
+		os.Exit(1)
+	}
+}
+
+func run() error {
+	// API timestamps are UTC (contract); pgx and time.Now otherwise use the host zone.
+	time.Local = time.UTC
+
+	cfg, err := config.Load()
+	if err != nil {
+		return err
+	}
+	log := logger.New(os.Stdout, cfg.LogFormat, cfg.LogLevel).With("service", serviceName)
+	slog.SetDefault(log)
+
+	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+	defer stop()
+
+	pool, err := database.Connect(ctx, cfg.DatabaseURL, 4, serviceName, log)
+	if err != nil {
+		return err
+	}
+	defer pool.Close()
+
+	redisOpt, err := jobs.RedisOpt(cfg.RedisURL)
+	if err != nil {
+		return err
+	}
+
+	var sender mailer.Sender
+	switch cfg.Mail.Driver {
+	case "log":
+		sender = mailer.LogSender{Log: log}
+	default:
+		sender = mailer.SMTPSender{Host: cfg.Mail.SMTPHost, Port: cfg.Mail.SMTPPort,
+			Username: cfg.Mail.SMTPUsername, Password: cfg.Mail.SMTPPassword, From: cfg.Mail.From}
+	}
+
+	srv := asynq.NewServer(redisOpt, asynq.Config{
+		Concurrency: 10,
+		Queues:      map[string]int{jobs.QueueCritical: 6, jobs.QueueDefault: 3, jobs.QueueBulk: 1},
+		LogLevel:    asynq.WarnLevel,
+		ErrorHandler: asynq.ErrorHandlerFunc(func(ctx context.Context, t *asynq.Task, err error) {
+			log.ErrorContext(ctx, "task failed", "type", t.Type(), "error", err)
+		}),
+	})
+
+	mux := asynq.NewServeMux()
+	mux.HandleFunc(jobs.TypeEmailSend, func(ctx context.Context, t *asynq.Task) error {
+		var e jobs.Email
+		if err := json.Unmarshal(t.Payload(), &e); err != nil {
+			return fmt.Errorf("decode payload: %w: %w", err, asynq.SkipRetry)
+		}
+		msg, err := mailer.Render(e.Template, e.To, e.Data)
+		if err != nil {
+			return fmt.Errorf("%w: %w", err, asynq.SkipRetry)
+		}
+		return sender.Send(ctx, msg)
+	})
+	mux.HandleFunc(jobs.TypeMaintenanceAuthCleanup, func(ctx context.Context, _ *asynq.Task) error {
+		return authCleanup(ctx, pool, log)
+	})
+	mux.HandleFunc(jobs.TypeMaintenanceAuditParts, func(ctx context.Context, _ *asynq.Task) error {
+		var created int
+		if err := pool.QueryRow(ctx, `SELECT audit_logs_ensure_partitions(3)`).Scan(&created); err != nil {
+			return err
+		}
+		log.InfoContext(ctx, "audit partitions ensured", "created", created)
+		return nil
+	})
+
+	if err := registerDataTasks(ctx, cfg, mux, log); err != nil {
+		return err
+	}
+
+	log.Info("starting", "mail_driver", cfg.Mail.Driver)
+	if err := srv.Start(mux); err != nil {
+		return err
+	}
+	<-ctx.Done()
+	srv.Shutdown()
+	log.Info("stopped")
+	return nil
+}
+
+// authCleanup deletes expired authentication rows. Used refresh tokens are
+// kept for a week so reuse of a stolen token is still detected.
+func authCleanup(ctx context.Context, pool *pgxpool.Pool, log *slog.Logger) error {
+	statements := []struct{ name, sql string }{
+		{"pending_registrations", `DELETE FROM pending_registrations
+			WHERE expires_at < now() - interval '1 day' OR consumed_at < now() - interval '1 day'`},
+		{"otp_codes", `DELETE FROM otp_codes WHERE expires_at < now() - interval '1 day'`},
+		{"refresh_tokens", `DELETE FROM refresh_tokens
+			WHERE expires_at < now() OR used_at < now() - interval '7 days'`},
+		{"sessions", `DELETE FROM sessions
+			WHERE absolute_expires_at < now() OR revoked_at < now() - interval '30 days'`},
+		{"idempotency_keys", `DELETE FROM idempotency_keys WHERE expires_at < now()`},
+	}
+	var errs []error
+	for _, s := range statements {
+		tag, err := pool.Exec(ctx, s.sql)
+		if err != nil {
+			errs = append(errs, fmt.Errorf("%s: %w", s.name, err))
+			continue
+		}
+		if n := tag.RowsAffected(); n > 0 {
+			log.InfoContext(ctx, "auth cleanup", "table", s.name, "deleted", n)
+		}
+	}
+	return errors.Join(errs...)
+}
+
+// registerDataTasks wires import/export tasks. TENANT_DATABASE_URL is
+// required: an unhandled task would be retried and archived, leaving its job
+// stuck.
+func registerDataTasks(ctx context.Context, cfg config.Config, mux *asynq.ServeMux, log *slog.Logger) error {
+	if cfg.TenantDatabaseURL == "" {
+		return errors.New("TENANT_DATABASE_URL is required: a login role in nexus_app for import and export jobs")
+	}
+	pool, err := database.Connect(ctx, cfg.TenantDatabaseURL, 4, serviceName+"-tenant", log)
+	if err != nil {
+		return err
+	}
+	// The pool lives as long as the process.
+	store, err := storage.NewLocal(cfg.Storage.Dir)
+	if err != nil {
+		return err
+	}
+	txm := database.NewTxManager(pool)
+	filesSvc := files.NewService(txm, store, storage.NewSigner(cfg.Storage.SigningKey))
+	svc := dataio.NewService(txm, filesSvc, catalog.NewService(txm), customers.NewService(txm),
+		pricing.NewService(txm), nil)
+	svc.Register(mux, log)
+	log.Info("data tasks enabled", "storage_dir", store.Dir)
+	return nil
+}

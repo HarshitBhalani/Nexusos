@@ -1,0 +1,7 @@
+DROP TABLE IF EXISTS product_variants;
+DROP TABLE IF EXISTS products;
+DROP TABLE IF EXISTS tax_class_rates;
+DROP TABLE IF EXISTS tax_classes;
+DROP TABLE IF EXISTS units;
+DROP TABLE IF EXISTS brands;
+DROP TABLE IF EXISTS categories;

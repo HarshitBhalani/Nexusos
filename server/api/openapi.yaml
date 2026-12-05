@@ -1,0 +1,4017 @@
+openapi: 3.1.0
+info:
+  title: NexusOS API
+  version: 0.2.0
+  description: |
+    NexusOS multi-tenant business management API.
+
+    **Envelope.** Every JSON response uses the standard envelope. Success:
+    `{"success": true, "data": ..., "meta": ...}`. Error:
+    `{"success": false, "error": {"code", "message", "details", "request_id"}}`.
+    Validation errors put field messages in `details.fields`.
+
+    **Authentication.** Access tokens are short-lived JWTs sent as
+    `Authorization: Bearer <token>` and kept in memory by the client. The
+    refresh token is an httpOnly cookie `nx_rt` scoped to `/api/v1/auth`;
+    endpoints that read it require the header `X-Requested-With: nexusos`.
+    Refresh tokens rotate on every use; presenting a used one revokes the
+    whole session (theft detection), so clients must serialise refreshes
+    across tabs. Within 10 seconds of a rotation the old token gets
+    `409 REFRESH_RACE` instead (another tab just refreshed): retry once.
+
+    **Rate limits.** `429` responses (`RATE_LIMITED`, `ACCOUNT_LOCKED`,
+    `OTP_ATTEMPTS_EXCEEDED`) carry `Retry-After` and
+    `details.retry_after_seconds` where a wait time applies.
+
+    **Tenant context.** The active tenant comes only from the access token.
+    Switch with `POST /auth/switch-tenant`. A
+    `401 TOKEN_STALE` means the user's access changed: refresh and retry.
+
+    **Money** is always a decimal string. **Timestamps** are RFC 3339 UTC.
+  license:
+    name: Proprietary
+    identifier: LicenseRef-Proprietary
+servers:
+  - url: http://localhost:8080
+    description: Local development
+security:
+  - bearer: []
+tags:
+  - name: system
+    description: Health, readiness and build information
+  - name: auth
+    description: Registration, login, sessions and passwords
+  - name: me
+    description: The signed-in user
+  - name: tenant
+    description: The active tenant, its business entities and branches
+  - name: access
+    description: Roles and the permission catalogue
+  - name: catalogue
+    description: Categories, brands, units, tax classes, products and variants
+  - name: customers
+    description: Customers, groups (billing accounts), contacts, addresses and approval
+  - name: pricing
+    description: Price groups, price lists, customer prices and price resolution (R4)
+  - name: tax
+    description: GST rule sets and tax evaluation (R6–R8)
+  - name: files
+    description: Signed uploads and downloads (product images, import and export files)
+  - name: data
+    description: Background import and export of products, customers and price-list prices
+paths:
+  # ─────────────────────────────── System ───────────────────────────────
+  /healthz:
+    get:
+      tags: [system]
+      operationId: getHealthz
+      summary: Liveness probe
+      security: []
+      description: Returns 200 while the process is serving. Does not check dependencies.
+      responses:
+        '200':
+          description: Process is alive
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/HealthEnvelope' }
+  /readyz:
+    get:
+      tags: [system]
+      operationId: getReadyz
+      summary: Readiness probe
+      security: []
+      description: Checks PostgreSQL, Redis and that the schema is at the expected migration version.
+      responses:
+        '200':
+          description: All dependencies are ready
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ReadyEnvelope' }
+        '503': { $ref: '#/components/responses/Error' }
+  /api/v1/system/info:
+    get:
+      tags: [system]
+      operationId: getSystemInfo
+      summary: Build and environment information
+      security: []
+      responses:
+        '200':
+          description: System information
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/SystemInfoEnvelope' }
+  /api/v1/openapi.yaml:
+    get:
+      tags: [system]
+      operationId: getOpenAPISpec
+      summary: This OpenAPI document
+      security: []
+      responses:
+        '200':
+          description: OpenAPI document
+          content:
+            application/yaml:
+              schema: { type: string }
+
+  # ──────────────────────────────── Auth ────────────────────────────────
+  /api/v1/auth/register:
+    post:
+      tags: [auth]
+      operationId: register
+      summary: Start registration of a new business
+      description: |
+        Creates a pending registration and emails a 6-digit code. Nothing
+        else is created until the code is verified. The response is the same
+        whether or not the email already has an account.
+      security: []
+      parameters:
+        - $ref: '#/components/parameters/IdempotencyKey'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/RegisterRequest' }
+      responses:
+        '202':
+          description: Code sent
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/RegistrationEnvelope' }
+        '409': { $ref: '#/components/responses/Error' }
+        '422': { $ref: '#/components/responses/Error' }
+        '429': { $ref: '#/components/responses/Error' }
+  /api/v1/auth/register/resend:
+    post:
+      tags: [auth]
+      operationId: resendRegistrationCode
+      summary: Send a new verification code
+      security: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [registration_id]
+              properties:
+                registration_id: { type: string, format: uuid }
+      responses:
+        '202':
+          description: New code sent (the previous one stops working)
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/RegistrationEnvelope' }
+        '404': { $ref: '#/components/responses/Error' }
+        '429': { $ref: '#/components/responses/Error' }
+  /api/v1/auth/register/verify:
+    post:
+      tags: [auth]
+      operationId: verifyRegistration
+      summary: Verify the code; creates the user, tenant and owner membership
+      description: |
+        Safe to retry: verifying an already-verified registration with the
+        same code (within 15 minutes) returns a session for the same user and
+        tenant instead of creating new ones. Sets the refresh cookie.
+      security: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [registration_id, code]
+              properties:
+                registration_id: { type: string, format: uuid }
+                code: { type: string, pattern: '^[0-9 -]{6,9}$', examples: ['482913'] }
+      responses:
+        '201':
+          description: Account and tenant created; signed in
+          headers:
+            Set-Cookie: { $ref: '#/components/headers/RefreshCookie' }
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/AuthSessionEnvelope' }
+        '404': { $ref: '#/components/responses/Error' }
+        '422': { $ref: '#/components/responses/Error' }
+        '429': { $ref: '#/components/responses/Error' }
+  /api/v1/auth/login:
+    post:
+      tags: [auth]
+      operationId: login
+      summary: Sign in with email and password
+      description: |
+        Wrong email and wrong password return the same `INVALID_CREDENTIALS`.
+        After repeated failures the email is locked for a growing period
+        (`ACCOUNT_LOCKED`, 429, `Retry-After`), whether or not it exists.
+      security: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [email, password]
+              properties:
+                email: { type: string, format: email, maxLength: 254 }
+                password: { type: string, maxLength: 128 }
+      responses:
+        '200':
+          description: Signed in
+          headers:
+            Set-Cookie: { $ref: '#/components/headers/RefreshCookie' }
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/AuthSessionEnvelope' }
+        '401': { $ref: '#/components/responses/Error' }
+        '429': { $ref: '#/components/responses/Error' }
+  /api/v1/auth/refresh:
+    post:
+      tags: [auth]
+      operationId: refresh
+      summary: Rotate the refresh cookie and get a new access token
+      security: []
+      parameters:
+        - $ref: '#/components/parameters/RequestedWith'
+      responses:
+        '200':
+          description: New access token; refresh cookie rotated
+          headers:
+            Set-Cookie: { $ref: '#/components/headers/RefreshCookie' }
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/AuthSessionEnvelope' }
+        '401':
+          description: '`SESSION_EXPIRED` or `SESSION_REVOKED` (cookie cleared). Sign in again.'
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ErrorEnvelope' }
+        '403': { $ref: '#/components/responses/Error' }
+        '409':
+          description: '`REFRESH_RACE`: the token was rotated moments ago by another tab. Retry once.'
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ErrorEnvelope' }
+  /api/v1/auth/logout:
+    post:
+      tags: [auth]
+      operationId: logout
+      summary: End the current session
+      security: []
+      parameters:
+        - $ref: '#/components/parameters/RequestedWith'
+      responses:
+        '204':
+          description: Session revoked and cookie cleared (also when already signed out)
+  /api/v1/auth/switch-tenant:
+    post:
+      tags: [auth]
+      operationId: switchTenant
+      summary: Make another of the user's tenants active
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [tenant_id]
+              properties:
+                tenant_id: { type: string, format: uuid }
+      responses:
+        '200':
+          description: New access token for the chosen tenant
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/AuthSessionEnvelope' }
+        '403': { $ref: '#/components/responses/Error' }
+  /api/v1/auth/password/forgot:
+    post:
+      tags: [auth]
+      operationId: forgotPassword
+      summary: Email a password reset code
+      description: Always returns 202, whether or not the email has an account.
+      security: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [email]
+              properties:
+                email: { type: string, format: email, maxLength: 254 }
+      responses:
+        '202': { description: If the account exists, a code was sent }
+        '429': { $ref: '#/components/responses/Error' }
+  /api/v1/auth/password/reset:
+    post:
+      tags: [auth]
+      operationId: resetPassword
+      summary: Set a new password with the emailed code
+      description: Signs out every session of the user.
+      security: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [email, code, new_password]
+              properties:
+                email: { type: string, format: email, maxLength: 254 }
+                code: { type: string }
+                new_password: { type: string, minLength: 10, maxLength: 128 }
+      responses:
+        '204': { description: Password changed }
+        '422': { $ref: '#/components/responses/Error' }
+        '429': { $ref: '#/components/responses/Error' }
+
+  # ───────────────────────────────── Me ─────────────────────────────────
+  /api/v1/me:
+    get:
+      tags: [me]
+      operationId: getMe
+      summary: The signed-in user, active tenant and memberships
+      responses:
+        '200':
+          description: Current user
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/MeEnvelope' }
+        '401': { $ref: '#/components/responses/Error' }
+  /api/v1/me/permissions:
+    get:
+      tags: [me]
+      operationId: getMyPermissions
+      summary: Effective permissions in the active tenant
+      description: For showing and hiding UI only. The server checks every request.
+      responses:
+        '200':
+          description: Permissions
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/MyPermissionsEnvelope' }
+        '401': { $ref: '#/components/responses/Error' }
+        '403': { $ref: '#/components/responses/Error' }
+  /api/v1/me/preferences:
+    get:
+      tags: [me]
+      operationId: getMyPreferences
+      summary: User preferences (theme, language)
+      responses:
+        '200':
+          description: Preferences
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/PreferencesEnvelope' }
+    put:
+      tags: [me]
+      operationId: updateMyPreferences
+      summary: Update user preferences
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/PreferencesUpdate' }
+      responses:
+        '200':
+          description: Updated preferences
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/PreferencesEnvelope' }
+        '422': { $ref: '#/components/responses/Error' }
+  /api/v1/me/tables/{table_key}:
+    parameters:
+      - name: table_key
+        in: path
+        required: true
+        description: Table identifier, e.g. `catalog.products`.
+        schema: { type: string, pattern: '^[a-z][a-z0-9_]{0,29}(\.[a-z][a-z0-9_]{0,29}){0,2}$' }
+    get:
+      tags: [me]
+      operationId: getMyTablePreferences
+      summary: Column layout and saved views for one table
+      description: >-
+        Per user and per tenant. A table never saved returns empty `columns` and
+        `saved_views` with `updated_at` null (use the table's defaults).
+      responses:
+        '200':
+          description: Table preferences
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/TablePreferencesEnvelope' }
+        '404': { $ref: '#/components/responses/Error' }
+    put:
+      tags: [me]
+      operationId: saveMyTablePreferences
+      summary: Replace the column layout and saved views for one table
+      description: >-
+        Replaces both lists. Empty `columns` resets the layout to the table's defaults.
+        Saved view names are unique per table (case-insensitive).
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/TablePreferencesInput' }
+      responses:
+        '200':
+          description: Saved preferences
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/TablePreferencesEnvelope' }
+        '404': { $ref: '#/components/responses/Error' }
+        '422': { $ref: '#/components/responses/Error' }
+  /api/v1/me/sessions:
+    get:
+      tags: [me]
+      operationId: listMySessions
+      summary: Active sessions (devices)
+      responses:
+        '200':
+          description: Sessions, current first
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/SessionListEnvelope' }
+  /api/v1/me/sessions/{id}:
+    delete:
+      tags: [me]
+      operationId: revokeMySession
+      summary: Sign out a session
+      parameters:
+        - { name: id, in: path, required: true, schema: { type: string, format: uuid } }
+      responses:
+        '204': { description: Session revoked }
+        '404': { $ref: '#/components/responses/Error' }
+  /api/v1/me/password:
+    put:
+      tags: [me]
+      operationId: changeMyPassword
+      summary: Change password
+      description: Signs out all other sessions.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [current_password, new_password]
+              properties:
+                current_password: { type: string, maxLength: 128 }
+                new_password: { type: string, minLength: 10, maxLength: 128 }
+      responses:
+        '204': { description: Password changed }
+        '401': { $ref: '#/components/responses/Error' }
+        '422': { $ref: '#/components/responses/Error' }
+
+  # ─────────────────────────────── Tenant ───────────────────────────────
+  /api/v1/tenant:
+    get:
+      tags: [tenant]
+      operationId: getTenant
+      summary: The active tenant
+      description: 'Requires `tenant.settings.view`.'
+      responses:
+        '200':
+          description: Tenant
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/TenantEnvelope' }
+        '403': { $ref: '#/components/responses/Error' }
+  /api/v1/business-entities:
+    get:
+      tags: [tenant]
+      operationId: listBusinessEntities
+      summary: Business entities (legal registrations)
+      description: 'Requires `org.entity.view`.'
+      responses:
+        '200':
+          description: Entities
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/BusinessEntityListEnvelope' }
+    post:
+      tags: [tenant]
+      operationId: createBusinessEntity
+      summary: Create a business entity
+      description: 'Requires `org.entity.manage`.'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/BusinessEntityInput' }
+      responses:
+        '201':
+          description: Created
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/BusinessEntityEnvelope' }
+        '409': { $ref: '#/components/responses/Error' }
+        '422': { $ref: '#/components/responses/Error' }
+  /api/v1/business-entities/{id}:
+    patch:
+      tags: [tenant]
+      operationId: updateBusinessEntity
+      summary: Update a business entity
+      description: 'Requires `org.entity.manage`. Send the current `version`; a mismatch returns `409 VERSION_CONFLICT`.'
+      parameters:
+        - { name: id, in: path, required: true, schema: { type: string, format: uuid } }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/BusinessEntityUpdate' }
+      responses:
+        '200':
+          description: Updated
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/BusinessEntityEnvelope' }
+        '404': { $ref: '#/components/responses/Error' }
+        '409': { $ref: '#/components/responses/Error' }
+        '422': { $ref: '#/components/responses/Error' }
+  /api/v1/branches:
+    get:
+      tags: [tenant]
+      operationId: listBranches
+      summary: Branches the user can access
+      description: 'Requires `org.branch.view`. Returns only branches in the membership''s branch scope.'
+      responses:
+        '200':
+          description: Branches
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/BranchListEnvelope' }
+    post:
+      tags: [tenant]
+      operationId: createBranch
+      summary: Create a branch
+      description: 'Requires `org.branch.manage`.'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/BranchInput' }
+      responses:
+        '201':
+          description: Created
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/BranchEnvelope' }
+        '409': { $ref: '#/components/responses/Error' }
+        '422': { $ref: '#/components/responses/Error' }
+  /api/v1/branches/{id}:
+    patch:
+      tags: [tenant]
+      operationId: updateBranch
+      summary: Update a branch
+      description: 'Requires `org.branch.manage` and access to the branch.'
+      parameters:
+        - { name: id, in: path, required: true, schema: { type: string, format: uuid } }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/BranchUpdate' }
+      responses:
+        '200':
+          description: Updated
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/BranchEnvelope' }
+        '404': { $ref: '#/components/responses/Error' }
+        '409': { $ref: '#/components/responses/Error' }
+        '422': { $ref: '#/components/responses/Error' }
+
+  # ─────────────────────────────── Access ───────────────────────────────
+  /api/v1/roles:
+    get:
+      tags: [access]
+      operationId: listRoles
+      summary: Roles in the active tenant
+      description: 'Requires `team.role.view`.'
+      responses:
+        '200':
+          description: Roles
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/RoleListEnvelope' }
+  /api/v1/permissions/catalogue:
+    get:
+      tags: [access]
+      operationId: getPermissionCatalogue
+      summary: Every permission that can be granted
+      description: 'Requires `team.role.view`.'
+      responses:
+        '200':
+          description: Catalogue
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/PermissionCatalogueEnvelope' }
+
+  # ─────────────────────────────── Catalogue ───────────────────────────────
+  /api/v1/categories:
+    get:
+      tags: [catalogue]
+      operationId: listCategories
+      summary: Category tree (flat, ordered by sort_order then name)
+      description: 'Requires `products.product.view`.'
+      parameters:
+        - $ref: '#/components/parameters/IncludeArchived'
+      responses:
+        '200':
+          description: Categories
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/CategoryListEnvelope' }
+    post:
+      tags: [catalogue]
+      operationId: createCategory
+      summary: Create a category
+      description: |
+        Requires `products.master.manage`. Names are unique (case-insensitive) among live
+        siblings (`409 DUPLICATE_NAME`). Nesting is limited to 5 levels.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/CategoryInput' }
+      responses:
+        '201':
+          description: Created
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/CategoryEnvelope' }
+        '409': { $ref: '#/components/responses/Error' }
+        '422': { $ref: '#/components/responses/Error' }
+  /api/v1/categories/{id}:
+    patch:
+      tags: [catalogue]
+      operationId: updateCategory
+      summary: Rename, reorder or move a category
+      description: 'Requires `products.master.manage`. Moving under its own subtree or past 5 levels is a `422`.'
+      parameters: [{ $ref: '#/components/parameters/Id' }]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/CategoryUpdate' }
+      responses:
+        '200':
+          description: Updated
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/CategoryEnvelope' }
+        '404': { $ref: '#/components/responses/Error' }
+        '409': { $ref: '#/components/responses/Error' }
+        '422': { $ref: '#/components/responses/Error' }
+  /api/v1/categories/{id}/archive:
+    post:
+      tags: [catalogue]
+      operationId: archiveCategory
+      summary: Archive a category
+      description: 'Requires `products.master.manage`. Idempotent. `409 HAS_CHILDREN` while live subcategories exist.'
+      parameters: [{ $ref: '#/components/parameters/Id' }]
+      responses:
+        '204': { description: Archived }
+        '404': { $ref: '#/components/responses/Error' }
+        '409': { $ref: '#/components/responses/Error' }
+  /api/v1/categories/{id}/restore:
+    post:
+      tags: [catalogue]
+      operationId: restoreCategory
+      summary: Restore an archived category
+      description: 'Requires `products.master.manage`. `409 PARENT_ARCHIVED` if its parent is archived; `409 DUPLICATE_NAME` if a live sibling took the name.'
+      parameters: [{ $ref: '#/components/parameters/Id' }]
+      responses:
+        '204': { description: Restored }
+        '404': { $ref: '#/components/responses/Error' }
+        '409': { $ref: '#/components/responses/Error' }
+
+  /api/v1/brands:
+    get:
+      tags: [catalogue]
+      operationId: listBrands
+      summary: Brands
+      description: 'Requires `products.product.view`.'
+      parameters:
+        - $ref: '#/components/parameters/IncludeArchived'
+      responses:
+        '200':
+          description: Brands
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/BrandListEnvelope' }
+    post:
+      tags: [catalogue]
+      operationId: createBrand
+      summary: Create a brand
+      description: 'Requires `products.master.manage`. `409 DUPLICATE_NAME` (case-insensitive, live brands).'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/BrandInput' }
+      responses:
+        '201':
+          description: Created
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/BrandEnvelope' }
+        '409': { $ref: '#/components/responses/Error' }
+        '422': { $ref: '#/components/responses/Error' }
+  /api/v1/brands/{id}:
+    patch:
+      tags: [catalogue]
+      operationId: updateBrand
+      summary: Rename a brand
+      description: 'Requires `products.master.manage`. `version` is required.'
+      parameters: [{ $ref: '#/components/parameters/Id' }]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/BrandInput' }
+      responses:
+        '200':
+          description: Updated
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/BrandEnvelope' }
+        '404': { $ref: '#/components/responses/Error' }
+        '409': { $ref: '#/components/responses/Error' }
+        '422': { $ref: '#/components/responses/Error' }
+  /api/v1/brands/{id}/archive:
+    post:
+      tags: [catalogue]
+      operationId: archiveBrand
+      summary: Archive a brand (idempotent)
+      description: 'Requires `products.master.manage`.'
+      parameters: [{ $ref: '#/components/parameters/Id' }]
+      responses:
+        '204': { description: Archived }
+        '404': { $ref: '#/components/responses/Error' }
+  /api/v1/brands/{id}/restore:
+    post:
+      tags: [catalogue]
+      operationId: restoreBrand
+      summary: Restore a brand
+      description: 'Requires `products.master.manage`.'
+      parameters: [{ $ref: '#/components/parameters/Id' }]
+      responses:
+        '204': { description: Restored }
+        '404': { $ref: '#/components/responses/Error' }
+        '409': { $ref: '#/components/responses/Error' }
+
+  /api/v1/units:
+    get:
+      tags: [catalogue]
+      operationId: listUnits
+      summary: Units of measure
+      description: 'Requires `products.product.view`.'
+      parameters:
+        - $ref: '#/components/parameters/IncludeArchived'
+      responses:
+        '200':
+          description: Units
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/UnitListEnvelope' }
+    post:
+      tags: [catalogue]
+      operationId: createUnit
+      summary: Create a unit
+      description: 'Requires `products.master.manage`. Codes are upper-cased; `409 DUPLICATE_CODE`.'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/UnitInput' }
+      responses:
+        '201':
+          description: Created
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/UnitEnvelope' }
+        '409': { $ref: '#/components/responses/Error' }
+        '422': { $ref: '#/components/responses/Error' }
+  /api/v1/units/{id}:
+    patch:
+      tags: [catalogue]
+      operationId: updateUnit
+      summary: Update a unit
+      description: 'Requires `products.master.manage`. `decimals_allowed` can''t change once products use the unit.'
+      parameters: [{ $ref: '#/components/parameters/Id' }]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/UnitInput' }
+      responses:
+        '200':
+          description: Updated
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/UnitEnvelope' }
+        '404': { $ref: '#/components/responses/Error' }
+        '409': { $ref: '#/components/responses/Error' }
+        '422': { $ref: '#/components/responses/Error' }
+  /api/v1/units/{id}/archive:
+    post:
+      tags: [catalogue]
+      operationId: archiveUnit
+      summary: Archive a unit
+      description: 'Requires `products.master.manage`. `409 IN_USE` while live products use it.'
+      parameters: [{ $ref: '#/components/parameters/Id' }]
+      responses:
+        '204': { description: Archived }
+        '404': { $ref: '#/components/responses/Error' }
+        '409': { $ref: '#/components/responses/Error' }
+  /api/v1/units/{id}/restore:
+    post:
+      tags: [catalogue]
+      operationId: restoreUnit
+      summary: Restore a unit
+      description: 'Requires `products.master.manage`.'
+      parameters: [{ $ref: '#/components/parameters/Id' }]
+      responses:
+        '204': { description: Restored }
+        '404': { $ref: '#/components/responses/Error' }
+        '409': { $ref: '#/components/responses/Error' }
+
+  /api/v1/tax-classes:
+    get:
+      tags: [catalogue]
+      operationId: listTaxClasses
+      summary: Tax classes with their rate history
+      description: 'Requires `products.product.view`. `current_rate` is the rate in force today in the tenant''s timezone.'
+      parameters:
+        - $ref: '#/components/parameters/IncludeArchived'
+      responses:
+        '200':
+          description: Tax classes
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/TaxClassListEnvelope' }
+    post:
+      tags: [catalogue]
+      operationId: createTaxClass
+      summary: Create a tax class with its first rate
+      description: 'Requires `tax.class.manage`. `effective_from` defaults to 2017-07-01 (GST start).'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/TaxClassInput' }
+      responses:
+        '201':
+          description: Created
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/TaxClassEnvelope' }
+        '409': { $ref: '#/components/responses/Error' }
+        '422': { $ref: '#/components/responses/Error' }
+  /api/v1/tax-classes/{id}:
+    get:
+      tags: [catalogue]
+      operationId: getTaxClass
+      summary: A tax class
+      description: 'Requires `products.product.view`.'
+      parameters: [{ $ref: '#/components/parameters/Id' }]
+      responses:
+        '200':
+          description: Tax class
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/TaxClassEnvelope' }
+        '404': { $ref: '#/components/responses/Error' }
+    patch:
+      tags: [catalogue]
+      operationId: updateTaxClass
+      summary: Update name, supply kind or HSN/SAC code
+      description: 'Requires `tax.class.manage`. Rates are changed only through `/rates`; sending `rate` here is a `422`.'
+      parameters: [{ $ref: '#/components/parameters/Id' }]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/TaxClassUpdate' }
+      responses:
+        '200':
+          description: Updated
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/TaxClassEnvelope' }
+        '404': { $ref: '#/components/responses/Error' }
+        '409': { $ref: '#/components/responses/Error' }
+        '422': { $ref: '#/components/responses/Error' }
+  /api/v1/tax-classes/{id}/rates:
+    post:
+      tags: [catalogue]
+      operationId: addTaxRate
+      summary: Schedule a new rate
+      description: |
+        Requires `tax.class.manage`. `effective_from` must be after the latest rate's start;
+        the previous rate's `effective_to` is set to it. Past dates are allowed (back-dated
+        notifications), so documents already issued keep their stored tax.
+      parameters: [{ $ref: '#/components/parameters/Id' }]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/TaxRateInput' }
+      responses:
+        '201':
+          description: Rate added; returns the class
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/TaxClassEnvelope' }
+        '404': { $ref: '#/components/responses/Error' }
+        '409': { $ref: '#/components/responses/Error' }
+        '422': { $ref: '#/components/responses/Error' }
+  /api/v1/tax-classes/{id}/rates/{rateId}:
+    delete:
+      tags: [catalogue]
+      operationId: deleteTaxRate
+      summary: Delete the latest, not-yet-effective rate
+      description: |
+        Requires `tax.class.manage`. Only the newest rate can be deleted and only before it takes
+        effect (`409 RATE_IN_EFFECT`); the only rate can't be deleted (`409 LAST_RATE`).
+        The previous rate becomes open-ended again.
+      parameters:
+        - $ref: '#/components/parameters/Id'
+        - { name: rateId, in: path, required: true, schema: { type: string, format: uuid } }
+      responses:
+        '200':
+          description: Deleted; returns the class
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/TaxClassEnvelope' }
+        '404': { $ref: '#/components/responses/Error' }
+        '409': { $ref: '#/components/responses/Error' }
+  /api/v1/tax-classes/{id}/archive:
+    post:
+      tags: [catalogue]
+      operationId: archiveTaxClass
+      summary: Archive a tax class
+      description: 'Requires `tax.class.manage`. `409 IN_USE` while live products use it.'
+      parameters: [{ $ref: '#/components/parameters/Id' }]
+      responses:
+        '204': { description: Archived }
+        '404': { $ref: '#/components/responses/Error' }
+        '409': { $ref: '#/components/responses/Error' }
+  /api/v1/tax-classes/{id}/restore:
+    post:
+      tags: [catalogue]
+      operationId: restoreTaxClass
+      summary: Restore a tax class
+      description: 'Requires `tax.class.manage`.'
+      parameters: [{ $ref: '#/components/parameters/Id' }]
+      responses:
+        '204': { description: Restored }
+        '404': { $ref: '#/components/responses/Error' }
+
+  /api/v1/products:
+    get:
+      tags: [catalogue]
+      operationId: listProducts
+      summary: Search and page through products
+      description: |
+        Requires `products.product.view`. `q` matches the product name, or a variant's name or
+        SKU (substring, case-insensitive) or exact barcode. Sorting by price/SKU uses the
+        default variant.
+      parameters:
+        - $ref: '#/components/parameters/Page'
+        - $ref: '#/components/parameters/PageSize'
+        - name: sort
+          in: query
+          description: 'Comma-separated; prefix `-` for descending. Allowed: `name`, `created_at`, `updated_at`, `standard_price`, `sku`. Default `name`.'
+          schema: { type: string, example: '-updated_at,name' }
+        - $ref: '#/components/parameters/Q'
+        - { name: category_id, in: query, description: Includes subcategories., schema: { type: string, format: uuid } }
+        - { name: brand_id, in: query, schema: { type: string, format: uuid } }
+        - { name: tax_class_id, in: query, schema: { type: string, format: uuid } }
+        - { name: status, in: query, description: 'Comma-separated: `active`, `inactive`.', schema: { type: string } }
+        - $ref: '#/components/parameters/IncludeArchived'
+        - { name: archived, in: query, description: Only archived products., schema: { type: boolean } }
+      responses:
+        '200':
+          description: A page of products
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ProductPageEnvelope' }
+        '422': { $ref: '#/components/responses/Error' }
+    post:
+      tags: [catalogue]
+      operationId: createProduct
+      summary: Create a product with its variants
+      description: |
+        Requires `products.product.manage`. A product without variants has exactly one (unnamed)
+        variant; with variants, 1–100 named ones. The first variant is the default. Empty SKUs
+        are generated. `cost_price` is ignored unless the caller has `products.cost.view`.
+        `409 DUPLICATE_SKU` / `DUPLICATE_BARCODE` carry `details.sku` / `details.barcode`.
+        SKUs (case-insensitive) and barcodes are unique per tenant, archived variants included,
+        so an archived item's codes are never reassigned.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/ProductInput' }
+      responses:
+        '201':
+          description: Created
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ProductEnvelope' }
+        '409': { $ref: '#/components/responses/Error' }
+        '422': { $ref: '#/components/responses/Error' }
+  /api/v1/products/lookup:
+    get:
+      tags: [catalogue]
+      operationId: lookupProduct
+      summary: Find a live variant by exact barcode or SKU (case-insensitive)
+      description: 'Requires `products.product.view`. Barcode matches win over SKU matches.'
+      parameters:
+        - { name: code, in: query, required: true, schema: { type: string, maxLength: 48 } }
+      responses:
+        '200':
+          description: Match
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ProductLookupEnvelope' }
+        '404': { $ref: '#/components/responses/Error' }
+        '422': { $ref: '#/components/responses/Error' }
+  /api/v1/products/{id}:
+    get:
+      tags: [catalogue]
+      operationId: getProduct
+      summary: A product with all variants (archived variants included)
+      description: 'Requires `products.product.view`.'
+      parameters: [{ $ref: '#/components/parameters/Id' }]
+      responses:
+        '200':
+          description: Product
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ProductEnvelope' }
+        '404': { $ref: '#/components/responses/Error' }
+    patch:
+      tags: [catalogue]
+      operationId: updateProduct
+      summary: Update product fields (variants have their own endpoints)
+      description: |
+        Requires `products.product.manage`. Turning `has_variants` off needs a single live
+        variant; turning it on needs the existing variant to have a name. Changing the unit is
+        `409 UNIT_IN_USE` while any price list, price group or customer price references the product.
+      parameters: [{ $ref: '#/components/parameters/Id' }]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/ProductUpdate' }
+      responses:
+        '200':
+          description: Updated
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ProductEnvelope' }
+        '404': { $ref: '#/components/responses/Error' }
+        '409': { $ref: '#/components/responses/Error' }
+        '422': { $ref: '#/components/responses/Error' }
+  /api/v1/products/{id}/archive:
+    post:
+      tags: [catalogue]
+      operationId: archiveProduct
+      summary: Archive a product (hidden from lists and lookup)
+      description: 'Requires `products.product.manage`. Idempotent.'
+      parameters: [{ $ref: '#/components/parameters/Id' }]
+      responses:
+        '204': { description: Archived }
+        '404': { $ref: '#/components/responses/Error' }
+  /api/v1/products/{id}/restore:
+    post:
+      tags: [catalogue]
+      operationId: restoreProduct
+      summary: Restore a product
+      description: 'Requires `products.product.manage`. `409 UNIT_ARCHIVED` while its unit is archived.'
+      parameters: [{ $ref: '#/components/parameters/Id' }]
+      responses:
+        '204': { description: Restored }
+        '404': { $ref: '#/components/responses/Error' }
+        '409': { $ref: '#/components/responses/Error' }
+  /api/v1/products/{id}/variants:
+    post:
+      tags: [catalogue]
+      operationId: addVariant
+      summary: Add a variant
+      description: 'Requires `products.product.manage`. `409 NO_VARIANTS` when the product has variants turned off; `409 ARCHIVED` for an archived product.'
+      parameters: [{ $ref: '#/components/parameters/Id' }]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/VariantInput' }
+      responses:
+        '201':
+          description: Added; returns the product
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ProductEnvelope' }
+        '404': { $ref: '#/components/responses/Error' }
+        '409': { $ref: '#/components/responses/Error' }
+        '422': { $ref: '#/components/responses/Error' }
+  /api/v1/products/{id}/variants/{variantId}:
+    patch:
+      tags: [catalogue]
+      operationId: updateVariant
+      summary: Update a variant
+      description: 'Requires `products.product.manage`. `is_default: true` moves the default here.'
+      parameters:
+        - $ref: '#/components/parameters/Id'
+        - $ref: '#/components/parameters/VariantId'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/VariantUpdate' }
+      responses:
+        '200':
+          description: Updated; returns the product
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ProductEnvelope' }
+        '404': { $ref: '#/components/responses/Error' }
+        '409': { $ref: '#/components/responses/Error' }
+        '422': { $ref: '#/components/responses/Error' }
+  /api/v1/products/{id}/variants/{variantId}/archive:
+    post:
+      tags: [catalogue]
+      operationId: archiveVariant
+      summary: Archive a variant
+      description: 'Requires `products.product.manage`. `409 DEFAULT_VARIANT` for the default variant.'
+      parameters:
+        - $ref: '#/components/parameters/Id'
+        - $ref: '#/components/parameters/VariantId'
+      responses:
+        '200':
+          description: Archived; returns the product
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ProductEnvelope' }
+        '404': { $ref: '#/components/responses/Error' }
+        '409': { $ref: '#/components/responses/Error' }
+  /api/v1/products/{id}/variants/{variantId}/restore:
+    post:
+      tags: [catalogue]
+      operationId: restoreVariant
+      summary: Restore a variant
+      description: 'Requires `products.product.manage`. `422` if a live variant of the product took its name meanwhile.'
+      parameters:
+        - $ref: '#/components/parameters/Id'
+        - $ref: '#/components/parameters/VariantId'
+      responses:
+        '200':
+          description: Restored; returns the product
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ProductEnvelope' }
+        '404': { $ref: '#/components/responses/Error' }
+        '422': { $ref: '#/components/responses/Error' }
+  /api/v1/products/{id}/images:
+    get:
+      tags: [catalogue]
+      operationId: listProductImages
+      summary: A product's images in display order
+      description: |
+        Requires `products.product.view`. Position 0 is the primary image (also returned as
+        `primary_image` in product lists). Each `url` is a signed link valid for 5 minutes;
+        request the list again for fresh links.
+      parameters: [{ $ref: '#/components/parameters/Id' }]
+      responses:
+        '200':
+          description: Images, by position
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ProductImageListEnvelope' }
+        '404': { $ref: '#/components/responses/Error' }
+    post:
+      tags: [catalogue]
+      operationId: addProductImage
+      summary: Attach an uploaded image to a product
+      description: |
+        Requires `products.product.manage`. `file_id` must be a confirmed `product_image` file
+        (`422 FILE_NOT_READY` otherwise) not attached elsewhere. The image is appended at the
+        end. At most 10 images (`422 LIMIT_REACHED`); archived products refuse (`422 ARCHIVED`).
+      parameters: [{ $ref: '#/components/parameters/Id' }]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [file_id]
+              additionalProperties: false
+              properties:
+                file_id: { type: string, format: uuid }
+      responses:
+        '201':
+          description: Attached; returns all the product's images
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ProductImageListEnvelope' }
+        '403': { $ref: '#/components/responses/Error' }
+        '404': { $ref: '#/components/responses/Error' }
+        '422': { $ref: '#/components/responses/Error' }
+  /api/v1/products/{id}/images/order:
+    put:
+      tags: [catalogue]
+      operationId: reorderProductImages
+      summary: Reorder a product's images
+      description: 'Requires `products.product.manage`. `image_ids` must list every image of the product exactly once; the first becomes primary.'
+      parameters: [{ $ref: '#/components/parameters/Id' }]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [image_ids]
+              additionalProperties: false
+              properties:
+                image_ids: { type: array, maxItems: 10, items: { type: string, format: uuid } }
+      responses:
+        '200':
+          description: Reordered
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ProductImageListEnvelope' }
+        '404': { $ref: '#/components/responses/Error' }
+        '422': { $ref: '#/components/responses/Error' }
+  /api/v1/products/{id}/images/{imageId}:
+    delete:
+      tags: [catalogue]
+      operationId: removeProductImage
+      summary: Detach an image from a product
+      description: 'Requires `products.product.manage`. Later images move up one position.'
+      parameters:
+        - $ref: '#/components/parameters/Id'
+        - { name: imageId, in: path, required: true, schema: { type: string, format: uuid } }
+      responses:
+        '200':
+          description: Removed; returns the remaining images
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ProductImageListEnvelope' }
+        '404': { $ref: '#/components/responses/Error' }
+
+  # ─────────────────────────────── Customers ───────────────────────────────
+  /api/v1/customer-groups:
+    get:
+      tags: [customers]
+      operationId: listCustomerGroups
+      summary: Customer groups
+      description: 'Requires `customers.customer.view`.'
+      parameters: [{ $ref: '#/components/parameters/IncludeArchived' }]
+      responses:
+        '200':
+          description: Groups
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/CustomerGroupListEnvelope' }
+    post:
+      tags: [customers]
+      operationId: createCustomerGroup
+      summary: Create a customer group
+      description: 'Requires `customers.group.manage`. The billing account is set later, once the group has members.'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/CustomerGroupInput' }
+      responses:
+        '201':
+          description: Created
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/CustomerGroupEnvelope' }
+        '409': { $ref: '#/components/responses/Error' }
+        '422': { $ref: '#/components/responses/Error' }
+  /api/v1/customer-groups/{id}:
+    get:
+      tags: [customers]
+      operationId: getCustomerGroup
+      summary: A customer group
+      description: 'Requires `customers.customer.view`.'
+      parameters: [{ $ref: '#/components/parameters/Id' }]
+      responses:
+        '200':
+          description: Group
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/CustomerGroupEnvelope' }
+        '404': { $ref: '#/components/responses/Error' }
+    patch:
+      tags: [customers]
+      operationId: updateCustomerGroup
+      summary: Update a group (partial)
+      description: |
+        Requires `customers.group.manage`. Absent fields are unchanged; `null` clears.
+        `parent_customer_id` must be a live customer in this group.
+      parameters: [{ $ref: '#/components/parameters/Id' }]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/CustomerGroupPatch' }
+      responses:
+        '200':
+          description: Updated
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/CustomerGroupEnvelope' }
+        '404': { $ref: '#/components/responses/Error' }
+        '409': { $ref: '#/components/responses/Error' }
+        '422': { $ref: '#/components/responses/Error' }
+  /api/v1/customer-groups/{id}/archive:
+    post:
+      tags: [customers]
+      operationId: archiveCustomerGroup
+      summary: Archive a group
+      description: 'Requires `customers.group.manage`. `409 IN_USE` (with `details.member_count`) while live customers belong to it.'
+      parameters: [{ $ref: '#/components/parameters/Id' }]
+      responses:
+        '204': { description: Archived }
+        '404': { $ref: '#/components/responses/Error' }
+        '409': { $ref: '#/components/responses/Error' }
+  /api/v1/customer-groups/{id}/restore:
+    post:
+      tags: [customers]
+      operationId: restoreCustomerGroup
+      summary: Restore a group
+      description: 'Requires `customers.group.manage`.'
+      parameters: [{ $ref: '#/components/parameters/Id' }]
+      responses:
+        '204': { description: Restored }
+        '404': { $ref: '#/components/responses/Error' }
+        '409': { $ref: '#/components/responses/Error' }
+
+  /api/v1/customers:
+    get:
+      tags: [customers]
+      operationId: listCustomers
+      summary: Search and page through customers
+      description: |
+        Requires `customers.customer.view`. `q` matches name, legal name, code or email
+        (substring), GSTIN (exact) or phone (digits, substring).
+      parameters:
+        - $ref: '#/components/parameters/Page'
+        - $ref: '#/components/parameters/PageSize'
+        - name: sort
+          in: query
+          description: 'Comma-separated; prefix `-` for descending. Allowed: `name`, `code`, `created_at`, `updated_at`. Default `name`.'
+          schema: { type: string }
+        - $ref: '#/components/parameters/Q'
+        - { name: type, in: query, description: 'Comma-separated: `retail`, `business`.', schema: { type: string } }
+        - { name: group_id, in: query, schema: { type: string, format: uuid } }
+        - { name: price_group_id, in: query, schema: { type: string, format: uuid } }
+        - { name: approval_status, in: query, description: 'Comma-separated: `pending`, `approved`, `rejected`.', schema: { type: string } }
+        - { name: gst_registration, in: query, description: 'Comma-separated: `registered`, `unregistered`, `composition`, `sez`.', schema: { type: string } }
+        - { name: status, in: query, description: 'Comma-separated: `active`, `inactive`.', schema: { type: string } }
+        - $ref: '#/components/parameters/IncludeArchived'
+        - { name: archived, in: query, description: Only archived customers., schema: { type: boolean } }
+      responses:
+        '200':
+          description: A page of customers
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/CustomerPageEnvelope' }
+        '422': { $ref: '#/components/responses/Error' }
+    post:
+      tags: [customers]
+      operationId: createCustomer
+      summary: Create a customer, optionally with contacts and addresses
+      description: |
+        Requires `customers.customer.create`. Customers created by a holder of
+        `customers.customer.approve` are approved at once; otherwise they start `pending`, and
+        any credit terms or opening balance are a proposal for the reviewer. An empty `code`
+        is generated (`C00001`, …). The first contact becomes primary and the first address
+        the default billing and shipping address unless flagged otherwise.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/CustomerInput' }
+      responses:
+        '201':
+          description: Created
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/CustomerEnvelope' }
+        '409': { $ref: '#/components/responses/Error' }
+        '422': { $ref: '#/components/responses/Error' }
+  /api/v1/customers/{id}:
+    get:
+      tags: [customers]
+      operationId: getCustomer
+      summary: A customer with contacts and addresses
+      description: 'Requires `customers.customer.view`.'
+      parameters: [{ $ref: '#/components/parameters/Id' }]
+      responses:
+        '200':
+          description: Customer
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/CustomerEnvelope' }
+        '404': { $ref: '#/components/responses/Error' }
+    patch:
+      tags: [customers]
+      operationId: updateCustomer
+      summary: Update a customer (partial)
+      description: |
+        Requires `customers.customer.edit`. Absent fields are unchanged; `null` clears a
+        nullable field. The code can't change. Changing `credit_limit`, `credit_days` or
+        `opening_balance` of an approved customer needs `customers.customer.approve`
+        (`403 FORBIDDEN`). Editing a rejected customer resubmits it (`pending`). A group's
+        billing account can't leave the group (`409 IS_GROUP_BILLING_ACCOUNT`).
+      parameters: [{ $ref: '#/components/parameters/Id' }]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/CustomerPatch' }
+      responses:
+        '200':
+          description: Updated
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/CustomerEnvelope' }
+        '403': { $ref: '#/components/responses/Error' }
+        '404': { $ref: '#/components/responses/Error' }
+        '409': { $ref: '#/components/responses/Error' }
+        '422': { $ref: '#/components/responses/Error' }
+  /api/v1/customers/{id}/approve:
+    post:
+      tags: [customers]
+      operationId: approveCustomer
+      summary: Approve a pending or rejected customer
+      description: 'Requires `customers.customer.approve`. `409 INVALID_STATE` if already approved; `409 ARCHIVED` if archived.'
+      parameters: [{ $ref: '#/components/parameters/Id' }]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/CustomerReview' }
+      responses:
+        '200':
+          description: Approved
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/CustomerEnvelope' }
+        '404': { $ref: '#/components/responses/Error' }
+        '409': { $ref: '#/components/responses/Error' }
+        '422': { $ref: '#/components/responses/Error' }
+  /api/v1/customers/{id}/reject:
+    post:
+      tags: [customers]
+      operationId: rejectCustomer
+      summary: Reject a pending customer
+      description: 'Requires `customers.customer.approve`. `note` (the reason) is required. `409 INVALID_STATE` unless pending.'
+      parameters: [{ $ref: '#/components/parameters/Id' }]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/CustomerReview' }
+      responses:
+        '200':
+          description: Rejected
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/CustomerEnvelope' }
+        '404': { $ref: '#/components/responses/Error' }
+        '409': { $ref: '#/components/responses/Error' }
+        '422': { $ref: '#/components/responses/Error' }
+  /api/v1/customers/{id}/archive:
+    post:
+      tags: [customers]
+      operationId: archiveCustomer
+      summary: Archive a customer (idempotent)
+      description: 'Requires `customers.customer.edit`. `409 IS_GROUP_BILLING_ACCOUNT` for a live group''s billing account.'
+      parameters: [{ $ref: '#/components/parameters/Id' }]
+      responses:
+        '204': { description: Archived }
+        '404': { $ref: '#/components/responses/Error' }
+        '409': { $ref: '#/components/responses/Error' }
+  /api/v1/customers/{id}/restore:
+    post:
+      tags: [customers]
+      operationId: restoreCustomer
+      summary: Restore a customer
+      description: 'Requires `customers.customer.edit`. `409 GROUP_ARCHIVED` while its group is archived.'
+      parameters: [{ $ref: '#/components/parameters/Id' }]
+      responses:
+        '204': { description: Restored }
+        '404': { $ref: '#/components/responses/Error' }
+        '409': { $ref: '#/components/responses/Error' }
+  /api/v1/customers/{id}/contacts:
+    post:
+      tags: [customers]
+      operationId: addCustomerContact
+      summary: Add a contact (max 20)
+      description: 'Requires `customers.customer.edit`. `is_primary: true` moves the primary flag here. `409 LIMIT_REACHED`, `409 ARCHIVED`.'
+      parameters: [{ $ref: '#/components/parameters/Id' }]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/CustomerContactInput' }
+      responses:
+        '201':
+          description: Added; returns the customer
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/CustomerEnvelope' }
+        '404': { $ref: '#/components/responses/Error' }
+        '409': { $ref: '#/components/responses/Error' }
+        '422': { $ref: '#/components/responses/Error' }
+  /api/v1/customers/{id}/contacts/{childId}:
+    put:
+      tags: [customers]
+      operationId: replaceCustomerContact
+      summary: Replace a contact
+      description: 'Requires `customers.customer.edit`. The primary flag moves by flagging another contact, not by unflagging this one.'
+      parameters:
+        - $ref: '#/components/parameters/Id'
+        - $ref: '#/components/parameters/ChildId'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/CustomerContactInput' }
+      responses:
+        '200':
+          description: Replaced; returns the customer
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/CustomerEnvelope' }
+        '404': { $ref: '#/components/responses/Error' }
+        '409': { $ref: '#/components/responses/Error' }
+        '422': { $ref: '#/components/responses/Error' }
+    delete:
+      tags: [customers]
+      operationId: deleteCustomerContact
+      summary: Delete a contact
+      description: 'Requires `customers.customer.edit`. Deleting the primary contact promotes the oldest remaining one.'
+      parameters:
+        - $ref: '#/components/parameters/Id'
+        - $ref: '#/components/parameters/ChildId'
+      responses:
+        '200':
+          description: Deleted; returns the customer
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/CustomerEnvelope' }
+        '404': { $ref: '#/components/responses/Error' }
+        '409': { $ref: '#/components/responses/Error' }
+  /api/v1/customers/{id}/addresses:
+    post:
+      tags: [customers]
+      operationId: addCustomerAddress
+      summary: Add an address (max 20)
+      description: 'Requires `customers.customer.edit`. Flags move the default billing/shipping address here.'
+      parameters: [{ $ref: '#/components/parameters/Id' }]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/CustomerAddressInput' }
+      responses:
+        '201':
+          description: Added; returns the customer
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/CustomerEnvelope' }
+        '404': { $ref: '#/components/responses/Error' }
+        '409': { $ref: '#/components/responses/Error' }
+        '422': { $ref: '#/components/responses/Error' }
+  /api/v1/customers/{id}/addresses/{childId}:
+    put:
+      tags: [customers]
+      operationId: replaceCustomerAddress
+      summary: Replace an address
+      description: 'Requires `customers.customer.edit`.'
+      parameters:
+        - $ref: '#/components/parameters/Id'
+        - $ref: '#/components/parameters/ChildId'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/CustomerAddressInput' }
+      responses:
+        '200':
+          description: Replaced; returns the customer
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/CustomerEnvelope' }
+        '404': { $ref: '#/components/responses/Error' }
+        '409': { $ref: '#/components/responses/Error' }
+        '422': { $ref: '#/components/responses/Error' }
+    delete:
+      tags: [customers]
+      operationId: deleteCustomerAddress
+      summary: Delete an address
+      description: 'Requires `customers.customer.edit`. Deleting a default promotes the oldest remaining address. Issued documents keep their own address snapshot.'
+      parameters:
+        - $ref: '#/components/parameters/Id'
+        - $ref: '#/components/parameters/ChildId'
+      responses:
+        '200':
+          description: Deleted; returns the customer
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/CustomerEnvelope' }
+        '404': { $ref: '#/components/responses/Error' }
+        '409': { $ref: '#/components/responses/Error' }
+
+  # ─────────────────────────────── Pricing ───────────────────────────────
+  /api/v1/pricing/resolve:
+    post:
+      tags: [pricing]
+      operationId: resolvePrices
+      summary: Resolve unit prices for a sale (R4)
+      description: |
+        Requires `pricing.price.view` and access to `branch_id` (`403 BRANCH_ACCESS_DENIED`).
+        Per variant, on the pricing date: customer price → the customer's price group →
+        the winning applicable price list (highest `priority` → latest `effective_from` →
+        highest `sequence`) → standard price. At the customer and price-group levels a
+        branch-specific price beats an all-branches one. Walk-in sales (no customer) skip the
+        first two levels. Lines come back in request order. Store the returned line as the
+        document's price snapshot; documents never resolve prices again.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/ResolveRequest' }
+      responses:
+        '200':
+          description: Resolved prices
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ResolutionEnvelope' }
+        '403': { $ref: '#/components/responses/Error' }
+        '422': { $ref: '#/components/responses/Error' }
+
+  # ─────────────────────────────── Tax ───────────────────────────────
+  /api/v1/tax/rule-sets:
+    get:
+      tags: [tax]
+      operationId: listTaxRuleSets
+      summary: GST rule sets with their decision-table rows (R6, R7)
+      description: |
+        Requires `pricing.price.view`. Rule sets are global (the same law for every tenant)
+        and read-only; new versions arrive with releases. `released` is true only when the
+        set and every row are `signed_off` (R8). See `docs/compliance/gst-decision-table.md`.
+      responses:
+        '200':
+          description: Rule sets, oldest first
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/TaxRuleSetListEnvelope' }
+  /api/v1/tax/evaluate:
+    post:
+      tags: [tax]
+      operationId: evaluateTax
+      summary: Evaluate GST on a supply (place of supply, document kind, per-line tax)
+      description: |
+        Requires `pricing.price.view` and access to `branch_id` (`403 BRANCH_ACCESS_DENIED`).
+        Reads only. The caller supplies facts, never conclusions:
+        - the supplier is the branch's business entity (regime, GSTIN, registration state);
+        - with `customer_id`, the recipient's registration and GSTIN come from the customer,
+          and the billing state defaults to the customer's default billing address, else the
+          customer's state. Without it the recipient is a walk-in (default `unregistered`);
+        - without supplier movement, the goods are at the branch unless `goods_location_state` is given;
+        - each line's rate comes from its product's tax class on `supply_date` (R7).
+
+        The rule set in effect on `supply_date` decides; its version and the rows used are in
+        the response. Errors: `422 TAX_RULE_UNRESOLVED` (no row, several rows, an unresolved
+        row such as T6, or no rule set on that date), `422 TAX_STATUTORY_BLOCK` (composition or
+        unregistered supplier making an inter-state supply; no override exists),
+        `422 VALIDATION_FAILED` (bad facts, unknown branch/customer/variant, or a taxed line whose
+        product has no tax class or no rate on the date), `503 TAX_RULES_NOT_RELEASED` (production
+        only: the rule set has not been signed off by a GST practitioner).
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/TaxEvaluateRequest' }
+      responses:
+        '200':
+          description: The tax context snapshot for the supply
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/TaxEvaluationEnvelope' }
+        '403': { $ref: '#/components/responses/Error' }
+        '422': { $ref: '#/components/responses/Error' }
+        '503': { $ref: '#/components/responses/Error' }
+
+  # ─────────────────────────────── Files ───────────────────────────────
+  /api/v1/files/upload-url:
+    post:
+      tags: [files]
+      operationId: createUploadUrl
+      summary: Start an upload and get a signed PUT link
+      description: |
+        Step 1 of 3. `product_image` (JPEG/PNG, ≤ 5 MB) requires `products.product.manage`;
+        `import` (CSV/XLSX, ≤ 10 MB) requires any import permission. Then:
+        2. `PUT` the bytes to `url` with exactly the returned `headers` and `size_bytes` bytes
+           (link valid 5 minutes, no bearer token);
+        3. `POST /files/{id}/confirm`.
+        Until confirmed, a file is visible only to its uploader.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/UploadRequest' }
+      responses:
+        '201':
+          description: Pending file and its upload link
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/UploadEnvelope' }
+        '403': { $ref: '#/components/responses/Error' }
+        '422': { $ref: '#/components/responses/Error' }
+  /api/v1/files/{id}/confirm:
+    post:
+      tags: [files]
+      operationId: confirmUpload
+      summary: Check the uploaded bytes and mark the file ready
+      description: |
+        Uploader only. The content decides, not the declared type: images must decode as
+        JPEG/PNG (≤ 8000 px a side, ≤ 40 MP) and are re-encoded, which strips metadata such as
+        EXIF location; import files must be CSV or XLSX (legacy `.xls` is refused). Repeating
+        on a ready file returns it unchanged. Errors: `422 FILE_NOT_UPLOADED`, `422 FILE_INVALID`.
+      parameters: [{ $ref: '#/components/parameters/Id' }]
+      responses:
+        '200':
+          description: The ready file
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/FileEnvelope' }
+        '404': { $ref: '#/components/responses/Error' }
+        '422': { $ref: '#/components/responses/Error' }
+  /api/v1/files/{id}/download-url:
+    get:
+      tags: [files]
+      operationId: getDownloadUrl
+      summary: A signed download link for a ready file
+      description: |
+        Product images: anyone with `products.product.view`. Import and export files: only the
+        user who created them (others get `404`). `422 FILE_NOT_READY` before confirmation.
+      parameters: [{ $ref: '#/components/parameters/Id' }]
+      responses:
+        '200':
+          description: Link valid for 5 minutes
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/FileLinkEnvelope' }
+        '403': { $ref: '#/components/responses/Error' }
+        '404': { $ref: '#/components/responses/Error' }
+        '422': { $ref: '#/components/responses/Error' }
+  /api/v1/files/content/{token}:
+    parameters:
+      - { name: token, in: path, required: true, description: Signed grant from an upload or download link., schema: { type: string } }
+    put:
+      tags: [files]
+      operationId: putFileContent
+      summary: Upload the bytes (signed link)
+      description: |
+        No bearer token: the signed token is the credential. `Content-Type` must equal the
+        declared type (`422 CONTENT_TYPE_MISMATCH`) and the body must be exactly the declared
+        size (`422 SIZE_MISMATCH`). Not subject to the JSON body limit. `403 LINK_INVALID` for a
+        bad or expired token.
+      security: []
+      requestBody:
+        required: true
+        content:
+          application/octet-stream:
+            schema: { type: string, format: binary }
+      responses:
+        '204': { description: Stored }
+        '403': { $ref: '#/components/responses/Error' }
+        '422': { $ref: '#/components/responses/Error' }
+    get:
+      tags: [files]
+      operationId: getFileContent
+      summary: Download the bytes (signed link)
+      description: |
+        No bearer token. Served with `X-Content-Type-Options: nosniff`, a sandboxing
+        `Content-Security-Policy`, and `Content-Disposition` inline for images, attachment
+        otherwise. `403 LINK_INVALID` for a bad or expired token.
+      security: []
+      responses:
+        '200':
+          description: File bytes
+          content:
+            application/octet-stream:
+              schema: { type: string, format: binary }
+        '403': { $ref: '#/components/responses/Error' }
+        '404': { $ref: '#/components/responses/Error' }
+
+  # ─────────────────────────────── Import / export ───────────────────────────────
+  /api/v1/imports/templates/{kind}:
+    get:
+      tags: [data]
+      operationId: getImportTemplate
+      summary: Download an empty import template
+      description: |
+        Requires the import permission for the kind (`products.product.manage`,
+        `customers.customer.create`, `pricing.price.manage`). Columns the caller may not set
+        (e.g. cost without `products.cost.view`) are left out. A second sheet explains each column.
+      parameters:
+        - { name: kind, in: path, required: true, schema: { $ref: '#/components/schemas/DataKind' } }
+        - { name: format, in: query, schema: { type: string, enum: [csv, xlsx], default: xlsx } }
+      responses:
+        '200':
+          description: Template file (attachment)
+          content:
+            text/csv:
+              schema: { type: string }
+            application/vnd.openxmlformats-officedocument.spreadsheetml.sheet:
+              schema: { type: string, format: binary }
+        '403': { $ref: '#/components/responses/Error' }
+        '404': { $ref: '#/components/responses/Error' }
+        '422': { $ref: '#/components/responses/Error' }
+  /api/v1/imports:
+    get:
+      tags: [data]
+      operationId: listImports
+      summary: Import jobs
+      description: "The caller's own import jobs, newest first. Jobs are private to the user who started them (others get `404`)."
+      parameters:
+        - $ref: '#/components/parameters/Page'
+        - $ref: '#/components/parameters/PageSize'
+        - name: sort
+          in: query
+          description: 'Allowed: `created_at`. Default `-created_at`.'
+          schema: { type: string }
+        - { name: kind, in: query, schema: { $ref: '#/components/schemas/DataKind' } }
+      responses:
+        '200':
+          description: Import jobs
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ImportJobPageEnvelope' }
+        '422': { $ref: '#/components/responses/Error' }
+    post:
+      tags: [data]
+      operationId: createImport
+      summary: Validate a confirmed import file in the background
+      description: |
+        Requires the import permission for the kind. Runs on the worker: the job moves
+        `queued → validating → validated`, or `failed` if the whole file is unusable (unknown,
+        repeated or missing columns, columns the caller may not set, more than 10,000 rows).
+        Nothing is written to the catalogue until commit. `price_list_items` needs
+        `options.price_list_id`. `503 SERVICE_UNAVAILABLE` if the queue is down (the job is
+        marked failed).
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/ImportRequest' }
+      responses:
+        '202':
+          description: Queued
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ImportJobEnvelope' }
+        '403': { $ref: '#/components/responses/Error' }
+        '422': { $ref: '#/components/responses/Error' }
+        '503': { $ref: '#/components/responses/Error' }
+  /api/v1/imports/{id}:
+    get:
+      tags: [data]
+      operationId: getImport
+      summary: An import job and its counts
+      parameters: [{ $ref: '#/components/parameters/Id' }]
+      responses:
+        '200':
+          description: The job
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ImportJobEnvelope' }
+        '404': { $ref: '#/components/responses/Error' }
+  /api/v1/imports/{id}/rows:
+    get:
+      tags: [data]
+      operationId: listImportRows
+      summary: Rows of an import with their errors and outcome
+      parameters:
+        - $ref: '#/components/parameters/Id'
+        - $ref: '#/components/parameters/Page'
+        - $ref: '#/components/parameters/PageSize'
+        - { name: status, in: query, description: 'Comma-separated: `valid`, `error`, `committed`, `skipped`, `failed`.', schema: { type: string } }
+      responses:
+        '200':
+          description: Rows, by row number
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ImportRowPageEnvelope' }
+        '404': { $ref: '#/components/responses/Error' }
+        '422': { $ref: '#/components/responses/Error' }
+  /api/v1/imports/{id}/commit:
+    post:
+      tags: [data]
+      operationId: commitImport
+      summary: Write the valid rows in the background
+      description: |
+        Only a `validated` job (`409 INVALID_STATE`); repeating with the same mode while it
+        runs or after it completed returns the job. Each row is re-checked when written, so
+        records created meanwhile are matched. `skip_duplicates` leaves existing records alone;
+        `update_existing` also needs the update permission for the kind (`403 FORBIDDEN`), and
+        empty cells keep the existing value. `422 NOTHING_TO_COMMIT` when no row is valid.
+        Rows that fail individually are marked `failed` with a message; the rest still commit.
+      parameters: [{ $ref: '#/components/parameters/Id' }]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [mode]
+              additionalProperties: false
+              properties:
+                mode: { type: string, enum: [skip_duplicates, update_existing] }
+      responses:
+        '202':
+          description: Committing
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ImportJobEnvelope' }
+        '403': { $ref: '#/components/responses/Error' }
+        '404': { $ref: '#/components/responses/Error' }
+        '409': { $ref: '#/components/responses/Error' }
+        '422': { $ref: '#/components/responses/Error' }
+        '503': { $ref: '#/components/responses/Error' }
+  /api/v1/exports:
+    get:
+      tags: [data]
+      operationId: listExports
+      summary: The caller's own export jobs, newest first
+      parameters:
+        - $ref: '#/components/parameters/Page'
+        - $ref: '#/components/parameters/PageSize'
+        - name: sort
+          in: query
+          description: 'Allowed: `created_at`. Default `-created_at`.'
+          schema: { type: string }
+      responses:
+        '200':
+          description: Export jobs
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ExportJobPageEnvelope' }
+    post:
+      tags: [data]
+      operationId: createExport
+      summary: Export records to CSV or XLSX in the background
+      description: |
+        Requires the view permission for the kind (`products.product.view`,
+        `customers.customer.view`, `pricing.price.view`). The file uses the import template's
+        columns, so it can be edited and imported back. Cost is included only with
+        `products.cost.view`. Cells starting with `=`, `+`, `-` or `@` are escaped against
+        formula injection.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/ExportRequest' }
+      responses:
+        '202':
+          description: Queued
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ExportJobEnvelope' }
+        '403': { $ref: '#/components/responses/Error' }
+        '422': { $ref: '#/components/responses/Error' }
+        '503': { $ref: '#/components/responses/Error' }
+  /api/v1/exports/{id}:
+    get:
+      tags: [data]
+      operationId: getExport
+      summary: An export job; when completed, a fresh download link
+      description: 'Only the user who started the export sees it (others get `404`). The `download` link is valid for 5 minutes; fetch the job again for a new one.'
+      parameters: [{ $ref: '#/components/parameters/Id' }]
+      responses:
+        '200':
+          description: The job
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ExportJobEnvelope' }
+        '404': { $ref: '#/components/responses/Error' }
+
+  /api/v1/price-groups:
+    get:
+      tags: [pricing]
+      operationId: listPriceGroups
+      summary: Price groups
+      description: 'Requires `pricing.price.view`.'
+      parameters: [{ $ref: '#/components/parameters/IncludeArchived' }]
+      responses:
+        '200':
+          description: Price groups
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/PriceGroupListEnvelope' }
+    post:
+      tags: [pricing]
+      operationId: createPriceGroup
+      summary: Create a price group
+      description: 'Requires `pricing.price.manage`. `409 DUPLICATE_NAME`.'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/PriceGroupInput' }
+      responses:
+        '201':
+          description: Created
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/PriceGroupEnvelope' }
+        '409': { $ref: '#/components/responses/Error' }
+        '422': { $ref: '#/components/responses/Error' }
+  /api/v1/price-groups/{id}:
+    get:
+      tags: [pricing]
+      operationId: getPriceGroup
+      summary: A price group
+      description: 'Requires `pricing.price.view`.'
+      parameters: [{ $ref: '#/components/parameters/Id' }]
+      responses:
+        '200':
+          description: Price group
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/PriceGroupEnvelope' }
+        '404': { $ref: '#/components/responses/Error' }
+    patch:
+      tags: [pricing]
+      operationId: updatePriceGroup
+      summary: Rename or describe a price group (partial)
+      description: 'Requires `pricing.price.manage`.'
+      parameters: [{ $ref: '#/components/parameters/Id' }]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/PriceGroupPatch' }
+      responses:
+        '200':
+          description: Updated
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/PriceGroupEnvelope' }
+        '404': { $ref: '#/components/responses/Error' }
+        '409': { $ref: '#/components/responses/Error' }
+        '422': { $ref: '#/components/responses/Error' }
+  /api/v1/price-groups/{id}/archive:
+    post:
+      tags: [pricing]
+      operationId: archivePriceGroup
+      summary: Archive a price group
+      description: 'Requires `pricing.price.manage`. `409 IN_USE` (with `details.customer_count`) while live customers are assigned.'
+      parameters: [{ $ref: '#/components/parameters/Id' }]
+      responses:
+        '204': { description: Archived }
+        '404': { $ref: '#/components/responses/Error' }
+        '409': { $ref: '#/components/responses/Error' }
+  /api/v1/price-groups/{id}/restore:
+    post:
+      tags: [pricing]
+      operationId: restorePriceGroup
+      summary: Restore a price group
+      description: 'Requires `pricing.price.manage`.'
+      parameters: [{ $ref: '#/components/parameters/Id' }]
+      responses:
+        '204': { description: Restored }
+        '404': { $ref: '#/components/responses/Error' }
+        '409': { $ref: '#/components/responses/Error' }
+  /api/v1/price-groups/{id}/prices:
+    get:
+      tags: [pricing]
+      operationId: listPriceGroupPrices
+      summary: Dated prices of a price group
+      description: 'Requires `pricing.price.view`.'
+      parameters: &priceEntryListParams
+        - $ref: '#/components/parameters/Id'
+        - $ref: '#/components/parameters/Page'
+        - $ref: '#/components/parameters/PageSize'
+        - name: sort
+          in: query
+          description: 'Allowed: `product_name`, `sku`, `price`, `effective_from`, `updated_at`. Default `product_name,sku,effective_from`.'
+          schema: { type: string }
+        - $ref: '#/components/parameters/Q'
+        - { name: variant_id, in: query, schema: { type: string, format: uuid } }
+        - { name: branch_id, in: query, description: Only prices for this branch (not all-branches ones)., schema: { type: string, format: uuid } }
+        - { name: active_on, in: query, description: Only prices in force on this date., schema: { type: string, format: date } }
+      responses:
+        '200':
+          description: A page of prices
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/PriceEntryPageEnvelope' }
+        '404': { $ref: '#/components/responses/Error' }
+        '422': { $ref: '#/components/responses/Error' }
+    post:
+      tags: [pricing]
+      operationId: addPriceGroupPrice
+      summary: Add a dated price to a price group
+      description: &priceEntryCreate |
+        Requires `pricing.price.manage`. `effective_from` defaults to today (tenant timezone).
+        Two prices for the same item, branch scope (one branch, or all branches) and unit may
+        not overlap: `409 PRICE_OVERLAP` with `details.conflicting_id`, `effective_from`,
+        `effective_to`. Prices at other levels may overlap; that is how overrides work.
+        `409 ARCHIVED` when the owner is archived.
+      parameters: [{ $ref: '#/components/parameters/Id' }]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/PriceEntryInput' }
+      responses:
+        '201':
+          description: Added
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/PriceEntryEnvelope' }
+        '404': { $ref: '#/components/responses/Error' }
+        '409': { $ref: '#/components/responses/Error' }
+        '422': { $ref: '#/components/responses/Error' }
+  /api/v1/price-groups/{id}/prices/{priceId}:
+    put:
+      tags: [pricing]
+      operationId: replacePriceGroupPrice
+      summary: Replace branch scope, price and dates of a price
+      description: &priceEntryUpdate 'Requires `pricing.price.manage`. The variant is fixed (send it unchanged or omit it). Same overlap rule as create.'
+      parameters: &priceEntryParams
+        - $ref: '#/components/parameters/Id'
+        - { name: priceId, in: path, required: true, schema: { type: string, format: uuid } }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/PriceEntryInput' }
+      responses:
+        '200':
+          description: Replaced
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/PriceEntryEnvelope' }
+        '404': { $ref: '#/components/responses/Error' }
+        '409': { $ref: '#/components/responses/Error' }
+        '422': { $ref: '#/components/responses/Error' }
+    delete:
+      tags: [pricing]
+      operationId: deletePriceGroupPrice
+      summary: Delete a price
+      description: &priceEntryDelete 'Requires `pricing.price.manage`. Documents keep their own price snapshot.'
+      parameters: *priceEntryParams
+      responses:
+        '204': { description: Deleted }
+        '404': { $ref: '#/components/responses/Error' }
+        '409': { $ref: '#/components/responses/Error' }
+  /api/v1/customers/{id}/prices:
+    get:
+      tags: [pricing]
+      operationId: listCustomerPrices
+      summary: Customer-specific dated prices
+      description: 'Requires `pricing.price.view`.'
+      parameters: *priceEntryListParams
+      responses:
+        '200':
+          description: A page of prices
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/PriceEntryPageEnvelope' }
+        '404': { $ref: '#/components/responses/Error' }
+        '422': { $ref: '#/components/responses/Error' }
+    post:
+      tags: [pricing]
+      operationId: addCustomerPrice
+      summary: Add a customer-specific dated price
+      description: *priceEntryCreate
+      parameters: [{ $ref: '#/components/parameters/Id' }]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/PriceEntryInput' }
+      responses:
+        '201':
+          description: Added
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/PriceEntryEnvelope' }
+        '404': { $ref: '#/components/responses/Error' }
+        '409': { $ref: '#/components/responses/Error' }
+        '422': { $ref: '#/components/responses/Error' }
+  /api/v1/customers/{id}/prices/{priceId}:
+    put:
+      tags: [pricing]
+      operationId: replaceCustomerPrice
+      summary: Replace branch scope, price and dates of a customer price
+      description: *priceEntryUpdate
+      parameters: *priceEntryParams
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/PriceEntryInput' }
+      responses:
+        '200':
+          description: Replaced
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/PriceEntryEnvelope' }
+        '404': { $ref: '#/components/responses/Error' }
+        '409': { $ref: '#/components/responses/Error' }
+        '422': { $ref: '#/components/responses/Error' }
+    delete:
+      tags: [pricing]
+      operationId: deleteCustomerPrice
+      summary: Delete a customer price
+      description: *priceEntryDelete
+      parameters: *priceEntryParams
+      responses:
+        '204': { description: Deleted }
+        '404': { $ref: '#/components/responses/Error' }
+        '409': { $ref: '#/components/responses/Error' }
+
+  /api/v1/price-lists:
+    get:
+      tags: [pricing]
+      operationId: listPriceLists
+      summary: Price lists, in winning order (priority, effective_from, sequence, all descending)
+      description: 'Requires `pricing.price.view`.'
+      parameters: [{ $ref: '#/components/parameters/IncludeArchived' }]
+      responses:
+        '200':
+          description: Price lists
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/PriceListListEnvelope' }
+    post:
+      tags: [pricing]
+      operationId: createPriceList
+      summary: Create a price list
+      description: |
+        Requires `pricing.price.manage`. `sequence` defaults to the next free number;
+        `409 DUPLICATE_SEQUENCE` / `DUPLICATE_NAME`. No `branch_ids` = all branches.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/PriceListInput' }
+      responses:
+        '201':
+          description: Created
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/PriceListEnvelope' }
+        '409': { $ref: '#/components/responses/Error' }
+        '422': { $ref: '#/components/responses/Error' }
+  /api/v1/price-lists/{id}:
+    get:
+      tags: [pricing]
+      operationId: getPriceList
+      summary: A price list
+      description: 'Requires `pricing.price.view`.'
+      parameters: [{ $ref: '#/components/parameters/Id' }]
+      responses:
+        '200':
+          description: Price list
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/PriceListEnvelope' }
+        '404': { $ref: '#/components/responses/Error' }
+    patch:
+      tags: [pricing]
+      operationId: updatePriceList
+      summary: Update a price list (partial)
+      description: 'Requires `pricing.price.manage`. `branch_ids: null` or `[]` = all branches.'
+      parameters: [{ $ref: '#/components/parameters/Id' }]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/PriceListPatch' }
+      responses:
+        '200':
+          description: Updated
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/PriceListEnvelope' }
+        '404': { $ref: '#/components/responses/Error' }
+        '409': { $ref: '#/components/responses/Error' }
+        '422': { $ref: '#/components/responses/Error' }
+  /api/v1/price-lists/{id}/archive:
+    post:
+      tags: [pricing]
+      operationId: archivePriceList
+      summary: Archive a price list (it stops applying)
+      description: 'Requires `pricing.price.manage`.'
+      parameters: [{ $ref: '#/components/parameters/Id' }]
+      responses:
+        '204': { description: Archived }
+        '404': { $ref: '#/components/responses/Error' }
+  /api/v1/price-lists/{id}/restore:
+    post:
+      tags: [pricing]
+      operationId: restorePriceList
+      summary: Restore a price list
+      description: 'Requires `pricing.price.manage`.'
+      parameters: [{ $ref: '#/components/parameters/Id' }]
+      responses:
+        '204': { description: Restored }
+        '404': { $ref: '#/components/responses/Error' }
+        '409': { $ref: '#/components/responses/Error' }
+  /api/v1/price-lists/{id}/items:
+    get:
+      tags: [pricing]
+      operationId: listPriceListItems
+      summary: Items of a price list
+      description: 'Requires `pricing.price.view`. Sort: `product_name`, `sku`, `price`, `updated_at`.'
+      parameters:
+        - $ref: '#/components/parameters/Id'
+        - $ref: '#/components/parameters/Page'
+        - $ref: '#/components/parameters/PageSize'
+        - { name: sort, in: query, schema: { type: string } }
+        - $ref: '#/components/parameters/Q'
+      responses:
+        '200':
+          description: A page of items
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/PriceListItemPageEnvelope' }
+        '404': { $ref: '#/components/responses/Error' }
+    put:
+      tags: [pricing]
+      operationId: setPriceListItems
+      summary: Set prices on a price list (insert or replace, 1–500 per call, all or nothing)
+      description: 'Requires `pricing.price.manage`. Items not sent are left as they are.'
+      parameters: [{ $ref: '#/components/parameters/Id' }]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/PriceListItemsInput' }
+      responses:
+        '200':
+          description: Written
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [success, data]
+                properties:
+                  success: { type: boolean, const: true }
+                  data:
+                    type: object
+                    required: [written]
+                    properties:
+                      written: { type: integer }
+        '404': { $ref: '#/components/responses/Error' }
+        '409': { $ref: '#/components/responses/Error' }
+        '422': { $ref: '#/components/responses/Error' }
+  /api/v1/price-lists/{id}/items/{itemId}:
+    delete:
+      tags: [pricing]
+      operationId: deletePriceListItem
+      summary: Remove an item from a price list
+      description: 'Requires `pricing.price.manage`.'
+      parameters:
+        - $ref: '#/components/parameters/Id'
+        - { name: itemId, in: path, required: true, schema: { type: string, format: uuid } }
+      responses:
+        '204': { description: Removed }
+        '404': { $ref: '#/components/responses/Error' }
+        '409': { $ref: '#/components/responses/Error' }
+
+components:
+  securitySchemes:
+    bearer:
+      type: http
+      scheme: bearer
+      bearerFormat: JWT
+  parameters:
+    IdempotencyKey:
+      name: Idempotency-Key
+      in: header
+      required: true
+      description: 8–128 characters. Retrying with the same key and body replays the first response.
+      schema: { type: string, minLength: 8, maxLength: 128 }
+    RequestedWith:
+      name: X-Requested-With
+      in: header
+      required: true
+      description: Must be `nexusos` (CSRF protection for cookie-authenticated endpoints).
+      schema: { type: string, const: nexusos }
+    Id:
+      name: id
+      in: path
+      required: true
+      schema: { type: string, format: uuid }
+    ChildId:
+      name: childId
+      in: path
+      required: true
+      schema: { type: string, format: uuid }
+    VariantId:
+      name: variantId
+      in: path
+      required: true
+      schema: { type: string, format: uuid }
+    Page:
+      name: page
+      in: query
+      schema: { type: integer, minimum: 1, default: 1 }
+    PageSize:
+      name: page_size
+      in: query
+      schema: { type: integer, minimum: 1, maximum: 100, default: 25 }
+    Q:
+      name: q
+      in: query
+      description: Free-text search.
+      schema: { type: string, maxLength: 100 }
+    IncludeArchived:
+      name: include_archived
+      in: query
+      schema: { type: boolean, default: false }
+  headers:
+    RefreshCookie:
+      description: '`nx_rt=<token>; Path=/api/v1/auth; HttpOnly; SameSite=Strict; Secure` (Secure off only in local development)'
+      schema: { type: string }
+  responses:
+    Error:
+      description: Error envelope. See `error.code`.
+      content:
+        application/json:
+          schema: { $ref: '#/components/schemas/ErrorEnvelope' }
+  schemas:
+    ErrorEnvelope:
+      type: object
+      required: [success, error]
+      properties:
+        success: { type: boolean, const: false }
+        error:
+          type: object
+          required: [code, message, request_id]
+          properties:
+            code:
+              type: string
+              description: |
+                Stable machine-readable code, e.g. VALIDATION_FAILED, UNAUTHENTICATED,
+                TOKEN_EXPIRED, TOKEN_STALE, SESSION_EXPIRED, SESSION_REVOKED,
+                INVALID_CREDENTIALS, ACCOUNT_LOCKED, OTP_INVALID, OTP_EXPIRED,
+                OTP_ATTEMPTS_EXCEEDED, REGISTRATION_NOT_FOUND, FORBIDDEN,
+                TENANT_REQUIRED, TENANT_SUSPENDED, TENANT_ACCESS_DENIED,
+                BRANCH_ACCESS_DENIED, RESOURCE_NOT_FOUND, CONFLICT, VERSION_CONFLICT,
+                IDEMPOTENCY_KEY_REQUIRED, IDEMPOTENCY_KEY_REUSED, IDEMPOTENCY_IN_PROGRESS,
+                CSRF_CHECK_FAILED, RATE_LIMITED, REFRESH_RACE, ACCOUNT_DISABLED,
+                EMAIL_ALREADY_REGISTERED, DUPLICATE_TAX_ID, DUPLICATE_BRANCH_CODE,
+                DUPLICATE_NAME, DUPLICATE_CODE, DUPLICATE_SKU, DUPLICATE_BARCODE,
+                HAS_CHILDREN, PARENT_ARCHIVED, IN_USE, RATE_IN_EFFECT, LAST_RATE,
+                NO_VARIANTS, DEFAULT_VARIANT, ARCHIVED, UNIT_ARCHIVED, RATE_OVERLAP,
+                INVALID_STATE, IS_GROUP_BILLING_ACCOUNT, GROUP_ARCHIVED, LIMIT_REACHED,
+                PRICE_OVERLAP, DUPLICATE_SEQUENCE, UNIT_IN_USE, TAX_RULE_UNRESOLVED,
+                TAX_STATUTORY_BLOCK, TAX_RULES_NOT_RELEASED, FILE_NOT_UPLOADED,
+                FILE_INVALID, FILE_NOT_READY, LINK_INVALID, CONTENT_TYPE_MISMATCH,
+                SIZE_MISMATCH, NOTHING_TO_COMMIT,
+                PAYLOAD_TOO_LARGE, SERVICE_UNAVAILABLE, INTERNAL_ERROR.
+            message: { type: string }
+            details:
+              type: object
+              additionalProperties: true
+              description: |
+                For validation errors: `{"fields": {"<field>": "<message>"}}`.
+                `OTP_INVALID` adds `attempts_remaining` (integer) when a code
+                was checked; rate limits add `retry_after_seconds`; `FORBIDDEN`
+                adds the missing `permission`.
+            request_id: { type: string }
+
+    # System
+    HealthEnvelope:
+      type: object
+      required: [success, data]
+      properties:
+        success: { type: boolean, const: true }
+        data:
+          type: object
+          required: [status]
+          properties:
+            status: { type: string, const: ok }
+    ReadyEnvelope:
+      type: object
+      required: [success, data]
+      properties:
+        success: { type: boolean, const: true }
+        data:
+          type: object
+          required: [status, checks]
+          properties:
+            status: { type: string, const: ready }
+            checks:
+              type: object
+              additionalProperties: { type: string, enum: [ok, unavailable] }
+    SystemInfoEnvelope:
+      type: object
+      required: [success, data]
+      properties:
+        success: { type: boolean, const: true }
+        data:
+          type: object
+          required: [name, version, environment, time]
+          properties:
+            name: { type: string }
+            version: { type: string }
+            environment: { type: string, enum: [local, test, staging, production] }
+            time: { type: string, format: date-time }
+
+    # Auth
+    RegisterRequest:
+      type: object
+      required: [owner_name, email, password, business_name, accept_terms]
+      properties:
+        owner_name: { type: string, minLength: 1, maxLength: 120 }
+        email: { type: string, format: email, maxLength: 254 }
+        phone: { type: string, pattern: '^\+?[0-9]{7,15}$' }
+        password: { type: string, minLength: 10, maxLength: 128 }
+        business_name: { type: string, minLength: 2, maxLength: 120 }
+        country: { type: string, pattern: '^[A-Z]{2}$', default: IN }
+        state: { type: string, maxLength: 80 }
+        city: { type: string, maxLength: 80 }
+        accept_terms: { type: boolean, const: true }
+    Registration:
+      type: object
+      required: [registration_id, email, resend_available_at, code_expires_at]
+      properties:
+        registration_id: { type: string, format: uuid }
+        email: { type: string }
+        resend_available_at: { type: string, format: date-time }
+        code_expires_at: { type: string, format: date-time }
+    RegistrationEnvelope:
+      type: object
+      required: [success, data]
+      properties:
+        success: { type: boolean, const: true }
+        data: { $ref: '#/components/schemas/Registration' }
+    User:
+      type: object
+      required: [id, name, email, email_verified]
+      properties:
+        id: { type: string, format: uuid }
+        name: { type: string }
+        email: { type: string }
+        phone: { type: [string, 'null'] }
+        email_verified: { type: boolean }
+    TenantSummary:
+      type: object
+      required: [id, name, slug, status]
+      properties:
+        id: { type: string, format: uuid }
+        name: { type: string }
+        slug: { type: string }
+        status: { type: string, enum: [onboarding, active, suspended, closed] }
+    RoleRef:
+      type: object
+      required: [key, name]
+      properties:
+        key: { type: string }
+        name: { type: string }
+    Membership:
+      type: object
+      required: [membership_id, tenant, roles, is_owner]
+      properties:
+        membership_id: { type: string, format: uuid }
+        tenant: { $ref: '#/components/schemas/TenantSummary' }
+        roles:
+          type: array
+          items: { $ref: '#/components/schemas/RoleRef' }
+        is_owner: { type: boolean }
+    AuthSession:
+      type: object
+      required: [access_token, token_type, expires_at, session_id, user, tenant, memberships]
+      properties:
+        access_token: { type: string }
+        token_type: { type: string, const: Bearer }
+        expires_at: { type: string, format: date-time }
+        session_id: { type: string, format: uuid }
+        user: { $ref: '#/components/schemas/User' }
+        tenant:
+          description: Active tenant, or null if the user has no active membership.
+          oneOf:
+            - $ref: '#/components/schemas/TenantSummary'
+            - type: 'null'
+        memberships:
+          type: array
+          items: { $ref: '#/components/schemas/Membership' }
+    AuthSessionEnvelope:
+      type: object
+      required: [success, data]
+      properties:
+        success: { type: boolean, const: true }
+        data: { $ref: '#/components/schemas/AuthSession' }
+
+    # Me
+    Me:
+      type: object
+      required: [user, tenant, memberships, preferences]
+      properties:
+        user: { $ref: '#/components/schemas/User' }
+        tenant:
+          oneOf:
+            - $ref: '#/components/schemas/TenantSummary'
+            - type: 'null'
+        memberships:
+          type: array
+          items: { $ref: '#/components/schemas/Membership' }
+        preferences: { $ref: '#/components/schemas/Preferences' }
+    MeEnvelope:
+      type: object
+      required: [success, data]
+      properties:
+        success: { type: boolean, const: true }
+        data: { $ref: '#/components/schemas/Me' }
+    MyPermissions:
+      type: object
+      required: [permissions, is_owner, all_branches, branch_ids]
+      properties:
+        permissions:
+          type: array
+          items: { type: string }
+        is_owner: { type: boolean }
+        all_branches: { type: boolean }
+        branch_ids:
+          type: array
+          items: { type: string, format: uuid }
+    MyPermissionsEnvelope:
+      type: object
+      required: [success, data]
+      properties:
+        success: { type: boolean, const: true }
+        data: { $ref: '#/components/schemas/MyPermissions' }
+    Preferences:
+      type: object
+      required: [theme, language]
+      properties:
+        theme: { type: string, enum: [light, dark, system] }
+        language: { type: string, examples: [en] }
+    PreferencesUpdate:
+      type: object
+      properties:
+        theme: { type: string, enum: [light, dark, system] }
+        language: { type: string, pattern: '^[a-z]{2}(-[A-Z]{2})?$' }
+    PreferencesEnvelope:
+      type: object
+      required: [success, data]
+      properties:
+        success: { type: boolean, const: true }
+        data: { $ref: '#/components/schemas/Preferences' }
+    TableColumnPref:
+      type: object
+      required: [key, visible, width]
+      properties:
+        key: { type: string, pattern: '^[a-z][a-z0-9_]{0,39}$' }
+        visible: { type: boolean }
+        width: { type: [integer, 'null'], minimum: 40, maximum: 1200 }
+    SavedView:
+      type: object
+      required: [id, name, query]
+      properties:
+        id: { type: string, pattern: '^[A-Za-z0-9-]{1,40}$' }
+        name: { type: string, minLength: 1, maxLength: 60 }
+        query:
+          type: string
+          maxLength: 2000
+          description: The list's URL query without page, e.g. `sort=-updated_at&status=active`.
+    TablePreferences:
+      type: object
+      required: [table_key, columns, saved_views, updated_at]
+      properties:
+        table_key: { type: string }
+        columns: { type: array, items: { $ref: '#/components/schemas/TableColumnPref' } }
+        saved_views: { type: array, items: { $ref: '#/components/schemas/SavedView' } }
+        updated_at: { type: [string, 'null'], format: date-time }
+    TablePreferencesInput:
+      type: object
+      required: [columns, saved_views]
+      properties:
+        columns:
+          type: array
+          maxItems: 60
+          description: Column keys are unique. Order is display order.
+          items: { $ref: '#/components/schemas/TableColumnPref' }
+        saved_views:
+          type: array
+          maxItems: 20
+          items: { $ref: '#/components/schemas/SavedView' }
+    TablePreferencesEnvelope:
+      type: object
+      required: [success, data]
+      properties:
+        success: { type: boolean, const: true }
+        data: { $ref: '#/components/schemas/TablePreferences' }
+    Session:
+      type: object
+      required: [id, created_at, last_seen_at, current]
+      properties:
+        id: { type: string, format: uuid }
+        user_agent: { type: [string, 'null'] }
+        ip: { type: [string, 'null'] }
+        created_at: { type: string, format: date-time }
+        last_seen_at: { type: string, format: date-time }
+        current: { type: boolean }
+    SessionListEnvelope:
+      type: object
+      required: [success, data]
+      properties:
+        success: { type: boolean, const: true }
+        data:
+          type: array
+          items: { $ref: '#/components/schemas/Session' }
+
+    # Tenant
+    Tenant:
+      allOf:
+        - $ref: '#/components/schemas/TenantSummary'
+        - type: object
+          required: [country, currency, timezone, state, city, created_at]
+          properties:
+            country: { type: string }
+            currency: { type: string }
+            timezone: { type: string }
+            state: { type: [string, 'null'], description: As entered at registration }
+            city: { type: [string, 'null'] }
+            created_at: { type: string, format: date-time }
+    TenantEnvelope:
+      type: object
+      required: [success, data]
+      properties:
+        success: { type: boolean, const: true }
+        data: { $ref: '#/components/schemas/Tenant' }
+    Address:
+      type: object
+      properties:
+        line1: { type: string, maxLength: 200 }
+        line2: { type: string, maxLength: 200 }
+        city: { type: string, maxLength: 80 }
+        state: { type: string, maxLength: 80 }
+        postal_code: { type: string, maxLength: 12 }
+        country: { type: string, pattern: '^[A-Z]{2}$' }
+    BusinessEntity:
+      type: object
+      required: [id, legal_name, tax_regime, tax_id, registration_state_code, address, is_default, version]
+      properties:
+        id: { type: string, format: uuid }
+        legal_name: { type: string }
+        tax_regime: { type: string, enum: [gst_regular, gst_composition, unregistered] }
+        tax_id: { type: [string, 'null'], description: GSTIN }
+        registration_state_code: { type: [string, 'null'], description: First two digits of the GSTIN }
+        address: { $ref: '#/components/schemas/Address' }
+        is_default: { type: boolean }
+        version: { type: integer }
+    BusinessEntityInput:
+      type: object
+      required: [legal_name, tax_regime]
+      properties:
+        legal_name: { type: string, minLength: 2, maxLength: 200 }
+        tax_regime: { type: string, enum: [gst_regular, gst_composition, unregistered] }
+        tax_id: { type: string, description: 'GSTIN, required unless unregistered. 15 characters, checksum-validated.' }
+        address: { $ref: '#/components/schemas/Address' }
+        is_default: { type: boolean }
+    BusinessEntityUpdate:
+      allOf:
+        - $ref: '#/components/schemas/BusinessEntityInput'
+        - type: object
+          required: [version]
+          properties:
+            version: { type: integer }
+    BusinessEntityEnvelope:
+      type: object
+      required: [success, data]
+      properties:
+        success: { type: boolean, const: true }
+        data: { $ref: '#/components/schemas/BusinessEntity' }
+    BusinessEntityListEnvelope:
+      type: object
+      required: [success, data]
+      properties:
+        success: { type: boolean, const: true }
+        data:
+          type: array
+          items: { $ref: '#/components/schemas/BusinessEntity' }
+    Branch:
+      type: object
+      required: [id, business_entity_id, name, code, address, state_code, timezone, phone, status, is_default, version]
+      properties:
+        id: { type: string, format: uuid }
+        business_entity_id: { type: string, format: uuid }
+        name: { type: string }
+        code: { type: string }
+        address: { $ref: '#/components/schemas/Address' }
+        state_code: { type: [string, 'null'] }
+        timezone: { type: string }
+        phone: { type: [string, 'null'] }
+        status: { type: string, enum: [active, inactive] }
+        is_default: { type: boolean }
+        version: { type: integer }
+    BranchInput:
+      type: object
+      required: [business_entity_id, name, code]
+      properties:
+        business_entity_id: { type: string, format: uuid }
+        name: { type: string, minLength: 2, maxLength: 120 }
+        code: { type: string, pattern: '^[A-Z0-9-]{2,12}$' }
+        address: { $ref: '#/components/schemas/Address' }
+        state_code: { type: string, pattern: '^[0-9]{2}$' }
+        timezone: { type: string, default: Asia/Kolkata }
+        phone: { type: string, pattern: '^\+?[0-9]{7,15}$' }
+        is_default: { type: boolean }
+    BranchUpdate:
+      allOf:
+        - $ref: '#/components/schemas/BranchInput'
+        - type: object
+          required: [version]
+          properties:
+            status: { type: string, enum: [active, inactive] }
+            version: { type: integer }
+    BranchEnvelope:
+      type: object
+      required: [success, data]
+      properties:
+        success: { type: boolean, const: true }
+        data: { $ref: '#/components/schemas/Branch' }
+    BranchListEnvelope:
+      type: object
+      required: [success, data]
+      properties:
+        success: { type: boolean, const: true }
+        data:
+          type: array
+          items: { $ref: '#/components/schemas/Branch' }
+
+    # Access
+    Role:
+      type: object
+      required: [id, key, name, description, is_system, is_owner, permissions]
+      properties:
+        id: { type: string, format: uuid }
+        key: { type: string }
+        name: { type: string }
+        description: { type: string }
+        is_system: { type: boolean }
+        is_owner: { type: boolean }
+        permissions:
+          type: array
+          description: Effective keys (the owner role lists every key).
+          items: { type: string }
+    RoleListEnvelope:
+      type: object
+      required: [success, data]
+      properties:
+        success: { type: boolean, const: true }
+        data:
+          type: array
+          items: { $ref: '#/components/schemas/Role' }
+    PermissionDefinition:
+      type: object
+      required: [key, module, description, branch_scoped, sensitive]
+      properties:
+        key: { type: string }
+        module: { type: string }
+        description: { type: string }
+        branch_scoped: { type: boolean }
+        sensitive: { type: boolean }
+    PermissionCatalogueEnvelope:
+      type: object
+      required: [success, data]
+      properties:
+        success: { type: boolean, const: true }
+        data:
+          type: array
+          items: { $ref: '#/components/schemas/PermissionDefinition' }
+
+    # Catalogue
+    Money:
+      type: string
+      pattern: '^[0-9]{1,14}(\.[0-9]{1,4})?$'
+      description: Decimal string (never a JSON number). Responses use 2–4 decimals.
+      examples: ['120.50']
+    Ref:
+      type: object
+      required: [id, name]
+      properties:
+        id: { type: string, format: uuid }
+        name: { type: string }
+    UnitRef:
+      type: object
+      required: [id, code, decimals_allowed]
+      properties:
+        id: { type: string, format: uuid }
+        code: { type: string }
+        decimals_allowed: { type: integer }
+    Category:
+      type: object
+      required: [id, parent_id, name, sort_order, archived_at, version]
+      properties:
+        id: { type: string, format: uuid }
+        parent_id: { type: [string, 'null'], format: uuid }
+        name: { type: string }
+        sort_order: { type: integer }
+        archived_at: { type: [string, 'null'], format: date-time }
+        version: { type: integer }
+    CategoryInput:
+      type: object
+      required: [name]
+      properties:
+        name: { type: string, minLength: 1, maxLength: 80 }
+        parent_id: { type: [string, 'null'], format: uuid }
+        sort_order: { type: integer, minimum: -100000, maximum: 100000 }
+    CategoryUpdate:
+      allOf:
+        - $ref: '#/components/schemas/CategoryInput'
+        - type: object
+          required: [version]
+          properties:
+            version: { type: integer }
+    CategoryEnvelope:
+      type: object
+      required: [success, data]
+      properties:
+        success: { type: boolean, const: true }
+        data: { $ref: '#/components/schemas/Category' }
+    CategoryListEnvelope:
+      type: object
+      required: [success, data]
+      properties:
+        success: { type: boolean, const: true }
+        data: { type: array, items: { $ref: '#/components/schemas/Category' } }
+    Brand:
+      type: object
+      required: [id, name, archived_at, version]
+      properties:
+        id: { type: string, format: uuid }
+        name: { type: string }
+        archived_at: { type: [string, 'null'], format: date-time }
+        version: { type: integer }
+    BrandInput:
+      type: object
+      required: [name]
+      properties:
+        name: { type: string, minLength: 1, maxLength: 80 }
+        version: { type: integer, description: Required on update. }
+    BrandEnvelope:
+      type: object
+      required: [success, data]
+      properties:
+        success: { type: boolean, const: true }
+        data: { $ref: '#/components/schemas/Brand' }
+    BrandListEnvelope:
+      type: object
+      required: [success, data]
+      properties:
+        success: { type: boolean, const: true }
+        data: { type: array, items: { $ref: '#/components/schemas/Brand' } }
+    Unit:
+      type: object
+      required: [id, code, name, decimals_allowed, archived_at, version]
+      properties:
+        id: { type: string, format: uuid }
+        code: { type: string }
+        name: { type: string }
+        decimals_allowed: { type: integer, minimum: 0, maximum: 4 }
+        archived_at: { type: [string, 'null'], format: date-time }
+        version: { type: integer }
+    UnitInput:
+      type: object
+      required: [code, name]
+      properties:
+        code: { type: string, pattern: '^[A-Za-z][A-Za-z0-9]{0,9}$', description: Stored upper-case. }
+        name: { type: string, minLength: 1, maxLength: 40 }
+        decimals_allowed: { type: integer, minimum: 0, maximum: 4, default: 0, description: 'Quantity decimals (0 for pieces, 3 for kg).' }
+        version: { type: integer, description: Required on update. }
+    UnitEnvelope:
+      type: object
+      required: [success, data]
+      properties:
+        success: { type: boolean, const: true }
+        data: { $ref: '#/components/schemas/Unit' }
+    UnitListEnvelope:
+      type: object
+      required: [success, data]
+      properties:
+        success: { type: boolean, const: true }
+        data: { type: array, items: { $ref: '#/components/schemas/Unit' } }
+    TaxRate:
+      type: object
+      required: [id, rate, cess_rate, effective_from, effective_to]
+      properties:
+        id: { type: string, format: uuid }
+        rate: { type: string, description: 'Total GST percent, e.g. `18`.' }
+        cess_rate: { type: string }
+        effective_from: { type: string, format: date }
+        effective_to: { type: [string, 'null'], format: date, description: 'Exclusive; null while open-ended.' }
+    TaxClass:
+      type: object
+      required: [id, name, jurisdiction, supply_kind, code, current_rate, rates, archived_at, version]
+      properties:
+        id: { type: string, format: uuid }
+        name: { type: string }
+        jurisdiction: { type: string, const: IN-GST }
+        supply_kind: { type: string, enum: [goods, services] }
+        code: { type: string, description: HSN (goods) or SAC (services) code. }
+        current_rate:
+          oneOf:
+            - $ref: '#/components/schemas/TaxRate'
+            - type: 'null'
+        rates:
+          type: array
+          description: Newest first.
+          items: { $ref: '#/components/schemas/TaxRate' }
+        archived_at: { type: [string, 'null'], format: date-time }
+        version: { type: integer }
+    TaxClassInput:
+      type: object
+      required: [name, code, rate]
+      properties:
+        name: { type: string, minLength: 1, maxLength: 80 }
+        supply_kind: { type: string, enum: [goods, services], default: goods }
+        code: { type: string, pattern: '^[0-9]{4}([0-9]{2}){0,2}$', description: '4, 6 or 8 digits.' }
+        rate: { type: string, description: '0–100, up to 4 decimals.' }
+        cess_rate: { type: string, default: '0' }
+        effective_from: { type: string, format: date, default: '2017-07-01' }
+    TaxClassUpdate:
+      type: object
+      required: [name, code, version]
+      properties:
+        name: { type: string, minLength: 1, maxLength: 80 }
+        supply_kind: { type: string, enum: [goods, services] }
+        code: { type: string, pattern: '^[0-9]{4}([0-9]{2}){0,2}$' }
+        version: { type: integer }
+    TaxRateInput:
+      type: object
+      required: [rate, effective_from]
+      properties:
+        rate: { type: string }
+        cess_rate: { type: string, default: '0' }
+        effective_from: { type: string, format: date }
+    TaxClassEnvelope:
+      type: object
+      required: [success, data]
+      properties:
+        success: { type: boolean, const: true }
+        data: { $ref: '#/components/schemas/TaxClass' }
+    TaxClassListEnvelope:
+      type: object
+      required: [success, data]
+      properties:
+        success: { type: boolean, const: true }
+        data: { type: array, items: { $ref: '#/components/schemas/TaxClass' } }
+    Variant:
+      type: object
+      required: [id, name, sku, barcode, attributes, standard_price, mrp, cost_price, is_default, status, archived_at, version]
+      properties:
+        id: { type: string, format: uuid }
+        name: { type: string, description: Empty for a product without variants. }
+        sku: { type: string }
+        barcode: { type: [string, 'null'] }
+        attributes: { type: object, additionalProperties: { type: string } }
+        standard_price: { $ref: '#/components/schemas/Money' }
+        mrp:
+          oneOf: [{ $ref: '#/components/schemas/Money' }, { type: 'null' }]
+        cost_price:
+          description: Null when the caller lacks `products.cost.view`.
+          oneOf: [{ $ref: '#/components/schemas/Money' }, { type: 'null' }]
+        is_default: { type: boolean }
+        status: { type: string, enum: [active, inactive] }
+        archived_at: { type: [string, 'null'], format: date-time }
+        version: { type: integer }
+    VariantInput:
+      type: object
+      required: [standard_price]
+      properties:
+        name: { type: string, maxLength: 120, description: 'Required (unique per product) when the product has variants.' }
+        sku: { type: string, pattern: '^[A-Za-z0-9][A-Za-z0-9._/-]{0,39}$', description: 'Generated when empty; stored upper-case.' }
+        barcode: { type: [string, 'null'], pattern: '^[A-Za-z0-9-]{4,48}$' }
+        attributes:
+          type: object
+          maxProperties: 10
+          description: 'Keys ≤30, values ≤60 characters, e.g. `{"size":"M"}`.'
+          additionalProperties: { type: string }
+        standard_price: { $ref: '#/components/schemas/Money' }
+        mrp:
+          description: Must be ≥ standard_price.
+          oneOf: [{ $ref: '#/components/schemas/Money' }, { type: 'null' }]
+        cost_price:
+          oneOf: [{ $ref: '#/components/schemas/Money' }, { type: 'null' }]
+        status: { type: string, enum: [active, inactive], default: active }
+    VariantUpdate:
+      allOf:
+        - $ref: '#/components/schemas/VariantInput'
+        - type: object
+          required: [version]
+          properties:
+            is_default: { type: boolean, description: 'Only `true` is meaningful: it moves the default here.' }
+            version: { type: integer }
+    Product:
+      type: object
+      required: [id, name, description, category, brand, unit, tax_class, has_variants, track_stock, status, archived_at, created_at, updated_at, version, variants]
+      properties:
+        id: { type: string, format: uuid }
+        name: { type: string }
+        description: { type: string }
+        category: { oneOf: [{ $ref: '#/components/schemas/Ref' }, { type: 'null' }] }
+        brand: { oneOf: [{ $ref: '#/components/schemas/Ref' }, { type: 'null' }] }
+        unit: { $ref: '#/components/schemas/UnitRef' }
+        tax_class: { oneOf: [{ $ref: '#/components/schemas/Ref' }, { type: 'null' }] }
+        has_variants: { type: boolean }
+        track_stock: { type: boolean }
+        status: { type: string, enum: [active, inactive] }
+        archived_at: { type: [string, 'null'], format: date-time }
+        created_at: { type: string, format: date-time }
+        updated_at: { type: string, format: date-time }
+        version: { type: integer }
+        variants:
+          type: array
+          description: Default first, then live, then archived.
+          items: { $ref: '#/components/schemas/Variant' }
+    ProductInput:
+      type: object
+      required: [name, unit_id, variants]
+      properties:
+        name: { type: string, minLength: 1, maxLength: 200 }
+        description: { type: string, maxLength: 4000 }
+        category_id: { type: [string, 'null'], format: uuid }
+        brand_id: { type: [string, 'null'], format: uuid }
+        unit_id: { type: string, format: uuid }
+        tax_class_id: { type: [string, 'null'], format: uuid }
+        has_variants: { type: boolean, default: false }
+        track_stock: { type: boolean, default: true }
+        status: { type: string, enum: [active, inactive], default: active }
+        variants:
+          type: array
+          minItems: 1
+          maxItems: 100
+          items: { $ref: '#/components/schemas/VariantInput' }
+    ProductUpdate:
+      type: object
+      required: [name, unit_id, version]
+      properties:
+        name: { type: string, minLength: 1, maxLength: 200 }
+        description: { type: string, maxLength: 4000 }
+        category_id: { type: [string, 'null'], format: uuid }
+        brand_id: { type: [string, 'null'], format: uuid }
+        unit_id: { type: string, format: uuid }
+        tax_class_id: { type: [string, 'null'], format: uuid }
+        has_variants: { type: boolean }
+        track_stock: { type: boolean }
+        status: { type: string, enum: [active, inactive] }
+        version: { type: integer }
+    ProductListItem:
+      type: object
+      required: [id, name, category, brand, unit, tax_class, has_variants, variant_count, default_variant, primary_image, status, archived_at, updated_at]
+      properties:
+        id: { type: string, format: uuid }
+        name: { type: string }
+        category: { oneOf: [{ $ref: '#/components/schemas/Ref' }, { type: 'null' }] }
+        brand: { oneOf: [{ $ref: '#/components/schemas/Ref' }, { type: 'null' }] }
+        unit: { $ref: '#/components/schemas/UnitRef' }
+        tax_class: { oneOf: [{ $ref: '#/components/schemas/Ref' }, { type: 'null' }] }
+        has_variants: { type: boolean }
+        variant_count: { type: integer, description: Live variants. }
+        default_variant:
+          type: object
+          required: [id, sku, barcode, standard_price, mrp]
+          properties:
+            id: { type: string, format: uuid }
+            sku: { type: string }
+            barcode: { type: [string, 'null'] }
+            standard_price: { $ref: '#/components/schemas/Money' }
+            mrp: { oneOf: [{ $ref: '#/components/schemas/Money' }, { type: 'null' }] }
+        primary_image: { oneOf: [{ $ref: '#/components/schemas/ImageLink' }, { type: 'null' }], description: 'Position-0 image with a signed link (5 minutes).' }
+        status: { type: string, enum: [active, inactive] }
+        archived_at: { type: [string, 'null'], format: date-time }
+        updated_at: { type: string, format: date-time }
+    PageMeta:
+      type: object
+      required: [page, page_size, total, total_pages]
+      properties:
+        page: { type: integer }
+        page_size: { type: integer }
+        total: { type: integer }
+        total_pages: { type: integer }
+    ProductEnvelope:
+      type: object
+      required: [success, data]
+      properties:
+        success: { type: boolean, const: true }
+        data: { $ref: '#/components/schemas/Product' }
+    ProductPageEnvelope:
+      type: object
+      required: [success, data, meta]
+      properties:
+        success: { type: boolean, const: true }
+        data: { type: array, items: { $ref: '#/components/schemas/ProductListItem' } }
+        meta: { $ref: '#/components/schemas/PageMeta' }
+    ProductLookupEnvelope:
+      type: object
+      required: [success, data]
+      properties:
+        success: { type: boolean, const: true }
+        data:
+          type: object
+          required: [product, variant]
+          properties:
+            product: { $ref: '#/components/schemas/ProductListItem' }
+            variant: { $ref: '#/components/schemas/Variant' }
+
+    # Customers
+    CustomerRef:
+      type: object
+      required: [id, code, name]
+      properties:
+        id: { type: string, format: uuid }
+        code: { type: string }
+        name: { type: string }
+    CustomerGroup:
+      type: object
+      required: [id, name, parent_customer, credit_limit, credit_days, member_count, archived_at, version]
+      properties:
+        id: { type: string, format: uuid }
+        name: { type: string }
+        parent_customer:
+          description: The billing account (A6).
+          oneOf: [{ $ref: '#/components/schemas/CustomerRef' }, { type: 'null' }]
+        credit_limit: { oneOf: [{ $ref: '#/components/schemas/Money' }, { type: 'null' }] }
+        credit_days: { type: [integer, 'null'] }
+        member_count: { type: integer, description: Live customers in the group. }
+        archived_at: { type: [string, 'null'], format: date-time }
+        version: { type: integer }
+    CustomerGroupInput:
+      type: object
+      required: [name]
+      properties:
+        name: { type: string, minLength: 1, maxLength: 80 }
+        credit_limit: { oneOf: [{ $ref: '#/components/schemas/Money' }, { type: 'null' }] }
+        credit_days: { type: [integer, 'null'], minimum: 0, maximum: 365 }
+    CustomerGroupPatch:
+      type: object
+      required: [version]
+      properties:
+        name: { type: string, minLength: 1, maxLength: 80 }
+        parent_customer_id: { type: [string, 'null'], format: uuid }
+        credit_limit: { oneOf: [{ $ref: '#/components/schemas/Money' }, { type: 'null' }] }
+        credit_days: { type: [integer, 'null'], minimum: 0, maximum: 365 }
+        version: { type: integer }
+    CustomerGroupEnvelope:
+      type: object
+      required: [success, data]
+      properties:
+        success: { type: boolean, const: true }
+        data: { $ref: '#/components/schemas/CustomerGroup' }
+    CustomerGroupListEnvelope:
+      type: object
+      required: [success, data]
+      properties:
+        success: { type: boolean, const: true }
+        data: { type: array, items: { $ref: '#/components/schemas/CustomerGroup' } }
+    CustomerContact:
+      type: object
+      required: [id, name, designation, phone, email, is_primary]
+      properties:
+        id: { type: string, format: uuid }
+        name: { type: string }
+        designation: { type: string }
+        phone: { type: [string, 'null'] }
+        email: { type: [string, 'null'] }
+        is_primary: { type: boolean }
+    CustomerContactInput:
+      type: object
+      required: [name]
+      properties:
+        name: { type: string, minLength: 1, maxLength: 120 }
+        designation: { type: string, maxLength: 80 }
+        phone: { type: [string, 'null'], description: '7–15 digits, optional +; spaces, hyphens, dots and brackets are stripped.' }
+        email: { type: [string, 'null'] }
+        is_primary: { type: boolean }
+    CustomerAddress:
+      type: object
+      required: [id, label, line1, line2, city, state, state_code, postal_code, country, is_default_billing, is_default_shipping]
+      properties:
+        id: { type: string, format: uuid }
+        label: { type: string }
+        line1: { type: string }
+        line2: { type: string }
+        city: { type: string }
+        state: { type: string }
+        state_code: { type: [string, 'null'], description: GST state code; used for place of supply when shipping here. }
+        postal_code: { type: string }
+        country: { type: string }
+        is_default_billing: { type: boolean }
+        is_default_shipping: { type: boolean }
+    CustomerAddressInput:
+      type: object
+      required: [line1]
+      properties:
+        label: { type: string, maxLength: 40, examples: [Head office] }
+        line1: { type: string, minLength: 1, maxLength: 200 }
+        line2: { type: string, maxLength: 200 }
+        city: { type: string, maxLength: 80 }
+        state: { type: string, maxLength: 80 }
+        state_code: { type: [string, 'null'], pattern: '^[0-9]{2}$' }
+        postal_code: { type: string, maxLength: 12 }
+        country: { type: string, pattern: '^[A-Za-z]{2}$', default: IN }
+        is_default_billing: { type: boolean }
+        is_default_shipping: { type: boolean }
+    Customer:
+      type: object
+      required: [id, code, name, legal_name, type, group, is_group_billing_account, price_group, phone, email, gst_registration, gstin,
+        state_code, credit_limit, credit_days, opening_balance, approval_status, approval_note, reviewed_by, reviewed_at,
+        status, notes, archived_at, created_by, created_at, updated_at, version, contacts, addresses]
+      properties:
+        id: { type: string, format: uuid }
+        code: { type: string }
+        name: { type: string }
+        legal_name: { type: string }
+        type: { type: string, enum: [retail, business] }
+        group: { oneOf: [{ $ref: '#/components/schemas/Ref' }, { type: 'null' }] }
+        is_group_billing_account: { type: boolean }
+        price_group: { oneOf: [{ $ref: '#/components/schemas/Ref' }, { type: 'null' }] }
+        phone: { type: [string, 'null'] }
+        email: { type: [string, 'null'] }
+        gst_registration: { type: string, enum: [registered, unregistered, composition, sez] }
+        gstin: { type: [string, 'null'] }
+        state_code: { type: [string, 'null'], description: Place-of-supply state; the GSTIN's first two digits when registered. }
+        credit_limit: { oneOf: [{ $ref: '#/components/schemas/Money' }, { type: 'null' }], description: Null means no limit set. }
+        credit_days: { type: [integer, 'null'] }
+        opening_balance:
+          type: string
+          description: Positive = customer owes; negative = advance held. Posted to the ledger in the receivables phase.
+        approval_status: { type: string, enum: [pending, approved, rejected] }
+        approval_note: { type: string, description: The reviewer's note (the rejection reason). }
+        reviewed_by: { type: [string, 'null'], format: uuid }
+        reviewed_at: { type: [string, 'null'], format: date-time }
+        status: { type: string, enum: [active, inactive] }
+        notes: { type: string }
+        archived_at: { type: [string, 'null'], format: date-time }
+        created_by: { type: [string, 'null'], format: uuid }
+        created_at: { type: string, format: date-time }
+        updated_at: { type: string, format: date-time }
+        version: { type: integer }
+        contacts: { type: array, description: Primary first., items: { $ref: '#/components/schemas/CustomerContact' } }
+        addresses: { type: array, description: Defaults first., items: { $ref: '#/components/schemas/CustomerAddress' } }
+    CustomerInput:
+      type: object
+      required: [name]
+      properties:
+        code: { type: string, pattern: '^[A-Za-z0-9][A-Za-z0-9-]{0,19}$', description: 'Stored upper-case; generated when empty. Never reused.' }
+        name: { type: string, minLength: 1, maxLength: 200 }
+        legal_name: { type: string, maxLength: 200 }
+        type: { type: string, enum: [retail, business], default: retail }
+        group_id: { type: [string, 'null'], format: uuid }
+        price_group_id: { type: [string, 'null'], format: uuid }
+        phone: { type: [string, 'null'] }
+        email: { type: [string, 'null'] }
+        gst_registration: { type: string, enum: [registered, unregistered, composition, sez], default: unregistered }
+        gstin: { type: [string, 'null'], description: 'Required unless unregistered; must be absent when unregistered. Checksum-validated.' }
+        state_code: { type: [string, 'null'], pattern: '^[0-9]{2}$', description: Derived from the GSTIN when registered; must match if sent. }
+        credit_limit: { oneOf: [{ $ref: '#/components/schemas/Money' }, { type: 'null' }] }
+        credit_days: { type: [integer, 'null'], minimum: 0, maximum: 365 }
+        opening_balance: { type: string, pattern: '^-?[0-9]{1,14}(\.[0-9]{1,2})?$', default: '0' }
+        status: { type: string, enum: [active, inactive], default: active }
+        notes: { type: string, maxLength: 2000 }
+        contacts: { type: array, maxItems: 20, items: { $ref: '#/components/schemas/CustomerContactInput' } }
+        addresses: { type: array, maxItems: 20, items: { $ref: '#/components/schemas/CustomerAddressInput' } }
+    CustomerPatch:
+      type: object
+      required: [version]
+      description: Any subset of the editable fields. `code`, contacts and addresses are not accepted here.
+      properties:
+        name: { type: string, minLength: 1, maxLength: 200 }
+        legal_name: { type: [string, 'null'], maxLength: 200 }
+        type: { type: string, enum: [retail, business] }
+        group_id: { type: [string, 'null'], format: uuid }
+        price_group_id: { type: [string, 'null'], format: uuid, description: Changing it on an approved customer needs `customers.customer.approve`. }
+        phone: { type: [string, 'null'] }
+        email: { type: [string, 'null'] }
+        gst_registration: { type: string, enum: [registered, unregistered, composition, sez] }
+        gstin: { type: [string, 'null'] }
+        state_code: { type: [string, 'null'] }
+        credit_limit: { oneOf: [{ $ref: '#/components/schemas/Money' }, { type: 'null' }] }
+        credit_days: { type: [integer, 'null'], minimum: 0, maximum: 365 }
+        opening_balance: { type: [string, 'null'], description: null resets to 0. }
+        status: { type: string, enum: [active, inactive] }
+        notes: { type: [string, 'null'], maxLength: 2000 }
+        version: { type: integer }
+    CustomerReview:
+      type: object
+      required: [version]
+      properties:
+        version: { type: integer }
+        note: { type: string, maxLength: 500, description: Required to reject. }
+    CustomerListItem:
+      type: object
+      required: [id, code, name, type, group, price_group, phone, email, gst_registration, gstin, state_code, credit_limit,
+        approval_status, status, archived_at, created_at, updated_at]
+      properties:
+        id: { type: string, format: uuid }
+        code: { type: string }
+        name: { type: string }
+        type: { type: string, enum: [retail, business] }
+        group: { oneOf: [{ $ref: '#/components/schemas/Ref' }, { type: 'null' }] }
+        price_group: { oneOf: [{ $ref: '#/components/schemas/Ref' }, { type: 'null' }] }
+        phone: { type: [string, 'null'] }
+        email: { type: [string, 'null'] }
+        gst_registration: { type: string, enum: [registered, unregistered, composition, sez] }
+        gstin: { type: [string, 'null'] }
+        state_code: { type: [string, 'null'] }
+        credit_limit: { oneOf: [{ $ref: '#/components/schemas/Money' }, { type: 'null' }] }
+        approval_status: { type: string, enum: [pending, approved, rejected] }
+        status: { type: string, enum: [active, inactive] }
+        archived_at: { type: [string, 'null'], format: date-time }
+        created_at: { type: string, format: date-time }
+        updated_at: { type: string, format: date-time }
+    CustomerEnvelope:
+      type: object
+      required: [success, data]
+      properties:
+        success: { type: boolean, const: true }
+        data: { $ref: '#/components/schemas/Customer' }
+    CustomerPageEnvelope:
+      type: object
+      required: [success, data, meta]
+      properties:
+        success: { type: boolean, const: true }
+        data: { type: array, items: { $ref: '#/components/schemas/CustomerListItem' } }
+        meta: { $ref: '#/components/schemas/PageMeta' }
+
+    # Pricing
+    ResolveRequest:
+      type: object
+      required: [branch_id, channel, variant_ids]
+      properties:
+        customer_id: { type: [string, 'null'], format: uuid, description: Omit for walk-in sales. }
+        branch_id: { type: string, format: uuid }
+        channel: { type: string, enum: [retail, bulk] }
+        pricing_date: { type: string, format: date, description: 'Default: today in the tenant''s timezone.' }
+        variant_ids: { type: array, minItems: 1, maxItems: 200, items: { type: string, format: uuid } }
+    ResolvedLine:
+      type: object
+      required: [variant_id, unit_id, unit_price, standard_price, price_source, price_source_ref_id, price_source_owner]
+      properties:
+        variant_id: { type: string, format: uuid }
+        unit_id: { type: string, format: uuid }
+        unit_price: { $ref: '#/components/schemas/Money' }
+        standard_price: { $ref: '#/components/schemas/Money' }
+        price_source: { type: string, enum: [customer_price, price_group, price_list, standard] }
+        price_source_ref_id:
+          type: [string, 'null']
+          format: uuid
+          description: The winning row (customer price, price-group price or price-list item); null for standard.
+        price_source_owner:
+          description: The price group or price list the winning row belongs to.
+          oneOf: [{ $ref: '#/components/schemas/Ref' }, { type: 'null' }]
+    ResolutionEnvelope:
+      type: object
+      required: [success, data]
+      properties:
+        success: { type: boolean, const: true }
+        data:
+          type: object
+          required: [pricing_date, branch_id, channel, customer_id, price_group_id, lines]
+          properties:
+            pricing_date: { type: string, format: date }
+            branch_id: { type: string, format: uuid }
+            channel: { type: string, enum: [retail, bulk] }
+            customer_id: { type: [string, 'null'], format: uuid }
+            price_group_id: { type: [string, 'null'], format: uuid, description: The customer's live price group. }
+            lines: { type: array, items: { $ref: '#/components/schemas/ResolvedLine' } }
+    Percent:
+      type: string
+      pattern: '^[0-9]{1,3}(\.[0-9]{1,4})?$'
+      description: Percentage as a decimal string without trailing zeros, e.g. "18", "2.5".
+    StateCode:
+      type: string
+      pattern: '^[0-9]{2}$'
+      description: Two-digit GST state code, e.g. "27" (Maharashtra).
+    ValidationStatus:
+      type: string
+      enum: [draft, provisional, signed_off, unresolved]
+    TaxRuleRow:
+      type: object
+      required: [row_key, kind, position, conditions, provision, outcome, validation_status, notes]
+      properties:
+        row_key: { type: string, examples: [T5] }
+        kind: { type: string, enum: [place_of_supply, supplier] }
+        position: { type: integer }
+        conditions: { type: object, additionalProperties: true, description: Fact name → required value; all must match. }
+        provision: { type: string }
+        outcome: { type: object, additionalProperties: true }
+        validation_status: { $ref: '#/components/schemas/ValidationStatus' }
+        notes: { type: string }
+    TaxRuleSet:
+      type: object
+      required: [id, jurisdiction, version, effective_from, effective_to, validation_status, released,
+                 engine_available, signed_off_by, signed_off_at, notes, rows]
+      properties:
+        id: { type: string, format: uuid }
+        jurisdiction: { type: string, enum: [IN-GST] }
+        version: { type: string, examples: [in-gst/2017-07] }
+        effective_from: { type: string, format: date }
+        effective_to: { type: [string, 'null'], format: date }
+        validation_status: { $ref: '#/components/schemas/ValidationStatus' }
+        released: { type: boolean, description: The set and every row are signed off (R8). }
+        engine_available: { type: boolean, description: This server has an engine for this version. }
+        signed_off_by: { type: [string, 'null'] }
+        signed_off_at: { type: [string, 'null'], format: date-time }
+        notes: { type: string }
+        rows: { type: array, items: { $ref: '#/components/schemas/TaxRuleRow' } }
+    TaxRuleSetListEnvelope:
+      type: object
+      required: [success, data]
+      properties:
+        success: { type: boolean, const: true }
+        data: { type: array, items: { $ref: '#/components/schemas/TaxRuleSet' } }
+    TaxEvaluateRequest:
+      type: object
+      required: [branch_id, lines]
+      properties:
+        branch_id: { type: string, format: uuid }
+        supply_date: { type: string, format: date, description: 'Default: today in the tenant''s timezone.' }
+        customer_id: { type: [string, 'null'], format: uuid, description: Omit for a walk-in recipient. }
+        recipient_registration:
+          type: string
+          enum: [registered, unregistered, composition, sez]
+          description: 'Walk-in only (rejected with `customer_id`). Default: unregistered.'
+        recipient_gstin: { type: string, description: Walk-in only; required unless unregistered. }
+        third_party_direction: { type: boolean, default: false, description: Goods delivered on a third person's direction (bill-to-ship-to). }
+        third_party_state_code:
+          description: The third person's principal place of business; required exactly when `third_party_direction`.
+          allOf: [{ $ref: '#/components/schemas/StateCode' }]
+        supplier_moves_goods: { type: boolean, default: false }
+        movement_termination_state:
+          description: Only when `supplier_moves_goods`.
+          allOf: [{ $ref: '#/components/schemas/StateCode' }]
+        goods_location_state:
+          description: 'Not with `supplier_moves_goods`. Default: the branch''s state.'
+          allOf: [{ $ref: '#/components/schemas/StateCode' }]
+        billing_address_state: { $ref: '#/components/schemas/StateCode' }
+        delivery_address_state: { $ref: '#/components/schemas/StateCode' }
+        lines:
+          type: array
+          minItems: 1
+          maxItems: 500
+          items:
+            type: object
+            required: [variant_id, taxable_value]
+            properties:
+              key: { type: string, description: 'Echoed back. Default: the line index.' }
+              variant_id: { type: string, format: uuid }
+              taxable_value: { $ref: '#/components/schemas/Money' }
+    TaxComponent:
+      type: object
+      required: [kind, rate, amount]
+      properties:
+        kind: { type: string, enum: [cgst, sgst, igst, cess] }
+        rate: { $ref: '#/components/schemas/Percent' }
+        amount: { $ref: '#/components/schemas/Money' }
+    TaxEvaluation:
+      type: object
+      required: [supply_date, rule_set, supplier, facts, decision, lines, total_tax]
+      properties:
+        supply_date: { type: string, format: date }
+        rule_set:
+          type: object
+          required: [version, validation_status, released]
+          properties:
+            version: { type: string }
+            validation_status: { $ref: '#/components/schemas/ValidationStatus' }
+            released: { type: boolean }
+        supplier:
+          type: object
+          required: [business_entity_id, regime, gstin, state_code]
+          properties:
+            business_entity_id: { type: string, format: uuid }
+            regime: { type: string, enum: [gst_regular, gst_composition, unregistered] }
+            gstin: { type: [string, 'null'] }
+            state_code: { $ref: '#/components/schemas/StateCode' }
+        facts:
+          type: object
+          additionalProperties: true
+          description: The complete facts the engine evaluated, after defaults (store as the tax_context snapshot).
+        decision:
+          type: object
+          required: [rule_version, rows, provisions, place_of_supply, supplier_state, inter_state, doc_kind,
+                     charge_tax, validation_status]
+          properties:
+            rule_version: { type: string }
+            rows: { type: array, items: { type: string }, examples: [[T1, T4, S1]] }
+            provisions: { type: array, items: { type: string } }
+            place_of_supply: { $ref: '#/components/schemas/StateCode' }
+            supplier_state: { $ref: '#/components/schemas/StateCode' }
+            inter_state: { type: boolean }
+            doc_kind: { type: string, enum: [tax_invoice, bill_of_supply] }
+            charge_tax: { type: boolean }
+            declaration: { type: string, description: Text the document must carry (composition suppliers). }
+            validation_status: { $ref: '#/components/schemas/ValidationStatus', description: The weakest status among the rows used. }
+        lines:
+          type: array
+          items:
+            type: object
+            required: [key, variant_id, tax_class_id, hsn_code, taxable_value, rate, cess_rate, components, total_tax]
+            properties:
+              key: { type: string }
+              variant_id: { type: string, format: uuid }
+              tax_class_id: { type: [string, 'null'], format: uuid }
+              hsn_code: { type: [string, 'null'] }
+              taxable_value: { $ref: '#/components/schemas/Money' }
+              rate: { $ref: '#/components/schemas/Percent' }
+              cess_rate: { $ref: '#/components/schemas/Percent' }
+              components:
+                type: array
+                description: 'Intra-state: cgst + sgst at half the rate each; inter-state: igst. Cess on top. Empty under a Bill of Supply.'
+                items: { $ref: '#/components/schemas/TaxComponent' }
+              total_tax: { $ref: '#/components/schemas/Money' }
+        total_tax: { $ref: '#/components/schemas/Money' }
+    TaxEvaluationEnvelope:
+      type: object
+      required: [success, data]
+      properties:
+        success: { type: boolean, const: true }
+        data: { $ref: '#/components/schemas/TaxEvaluation' }
+    PriceGroup:
+      type: object
+      required: [id, name, description, customer_count, price_count, archived_at, version]
+      properties:
+        id: { type: string, format: uuid }
+        name: { type: string }
+        description: { type: string }
+        customer_count: { type: integer }
+        price_count: { type: integer }
+        archived_at: { type: [string, 'null'], format: date-time }
+        version: { type: integer }
+    PriceGroupInput:
+      type: object
+      required: [name]
+      properties:
+        name: { type: string, minLength: 1, maxLength: 80 }
+        description: { type: string, maxLength: 500 }
+    PriceGroupPatch:
+      type: object
+      required: [version]
+      properties:
+        name: { type: string, minLength: 1, maxLength: 80 }
+        description: { type: [string, 'null'], maxLength: 500 }
+        version: { type: integer }
+    PriceGroupEnvelope:
+      type: object
+      required: [success, data]
+      properties:
+        success: { type: boolean, const: true }
+        data: { $ref: '#/components/schemas/PriceGroup' }
+    PriceGroupListEnvelope:
+      type: object
+      required: [success, data]
+      properties:
+        success: { type: boolean, const: true }
+        data: { type: array, items: { $ref: '#/components/schemas/PriceGroup' } }
+    PricedVariant:
+      type: object
+      required: [id, product_id, product_name, name, sku, unit_code]
+      properties:
+        id: { type: string, format: uuid }
+        product_id: { type: string, format: uuid }
+        product_name: { type: string }
+        name: { type: string }
+        sku: { type: string }
+        unit_code: { type: string }
+    PriceEntry:
+      type: object
+      required: [id, variant, branch, unit_id, price, effective_from, effective_to, updated_at]
+      properties:
+        id: { type: string, format: uuid }
+        variant: { $ref: '#/components/schemas/PricedVariant' }
+        branch:
+          description: Null = all branches.
+          oneOf: [{ $ref: '#/components/schemas/Ref' }, { type: 'null' }]
+        unit_id: { type: string, format: uuid }
+        price: { $ref: '#/components/schemas/Money' }
+        effective_from: { type: string, format: date }
+        effective_to: { type: [string, 'null'], format: date, description: 'Exclusive; null = open-ended.' }
+        updated_at: { type: string, format: date-time }
+    PriceEntryInput:
+      type: object
+      required: [price]
+      properties:
+        variant_id: { type: string, format: uuid, description: Required on create; can't change afterwards. }
+        branch_id: { type: [string, 'null'], format: uuid, description: Null = all branches. }
+        price: { $ref: '#/components/schemas/Money' }
+        effective_from: { type: string, format: date }
+        effective_to: { type: [string, 'null'], format: date, description: Exclusive; must be after effective_from. }
+    PriceEntryEnvelope:
+      type: object
+      required: [success, data]
+      properties:
+        success: { type: boolean, const: true }
+        data: { $ref: '#/components/schemas/PriceEntry' }
+    PriceEntryPageEnvelope:
+      type: object
+      required: [success, data, meta]
+      properties:
+        success: { type: boolean, const: true }
+        data: { type: array, items: { $ref: '#/components/schemas/PriceEntry' } }
+        meta: { $ref: '#/components/schemas/PageMeta' }
+    PriceList:
+      type: object
+      required: [id, name, channel, priority, sequence, effective_from, effective_to, status, branches, item_count, archived_at, version]
+      properties:
+        id: { type: string, format: uuid }
+        name: { type: string }
+        channel: { type: string, enum: [retail, bulk, all] }
+        priority: { type: integer }
+        sequence: { type: integer, description: Unique per tenant; final tie-break (highest wins). }
+        effective_from: { type: string, format: date }
+        effective_to: { type: [string, 'null'], format: date }
+        status: { type: string, enum: [active, inactive] }
+        branches: { type: array, description: Empty = all branches., items: { $ref: '#/components/schemas/Ref' } }
+        item_count: { type: integer }
+        archived_at: { type: [string, 'null'], format: date-time }
+        version: { type: integer }
+    PriceListInput:
+      type: object
+      required: [name]
+      properties:
+        name: { type: string, minLength: 1, maxLength: 80 }
+        channel: { type: string, enum: [retail, bulk, all], default: all }
+        priority: { type: integer, minimum: -1000, maximum: 1000, default: 0 }
+        sequence: { type: integer, minimum: 1, maximum: 1000000 }
+        effective_from: { type: string, format: date }
+        effective_to: { type: [string, 'null'], format: date }
+        status: { type: string, enum: [active, inactive], default: active }
+        branch_ids: { type: array, maxItems: 200, items: { type: string, format: uuid } }
+    PriceListPatch:
+      type: object
+      required: [version]
+      properties:
+        name: { type: string, minLength: 1, maxLength: 80 }
+        channel: { type: string, enum: [retail, bulk, all] }
+        priority: { type: integer, minimum: -1000, maximum: 1000 }
+        sequence: { type: integer, minimum: 1, maximum: 1000000 }
+        effective_from: { type: string, format: date }
+        effective_to: { type: [string, 'null'], format: date }
+        status: { type: string, enum: [active, inactive] }
+        branch_ids: { type: [array, 'null'], maxItems: 200, items: { type: string, format: uuid } }
+        version: { type: integer }
+    PriceListEnvelope:
+      type: object
+      required: [success, data]
+      properties:
+        success: { type: boolean, const: true }
+        data: { $ref: '#/components/schemas/PriceList' }
+    PriceListListEnvelope:
+      type: object
+      required: [success, data]
+      properties:
+        success: { type: boolean, const: true }
+        data: { type: array, items: { $ref: '#/components/schemas/PriceList' } }
+    PriceListItem:
+      type: object
+      required: [id, variant, unit_id, price, updated_at]
+      properties:
+        id: { type: string, format: uuid }
+        variant: { $ref: '#/components/schemas/PricedVariant' }
+        unit_id: { type: string, format: uuid }
+        price: { $ref: '#/components/schemas/Money' }
+        updated_at: { type: string, format: date-time }
+    PriceListItemsInput:
+      type: object
+      required: [items]
+      properties:
+        items:
+          type: array
+          minItems: 1
+          maxItems: 500
+          items:
+            type: object
+            required: [variant_id, price]
+            properties:
+              variant_id: { type: string, format: uuid }
+              price: { $ref: '#/components/schemas/Money' }
+    PriceListItemPageEnvelope:
+      type: object
+      required: [success, data, meta]
+      properties:
+        success: { type: boolean, const: true }
+        data: { type: array, items: { $ref: '#/components/schemas/PriceListItem' } }
+        meta: { $ref: '#/components/schemas/PageMeta' }
+    # ─────────────── Files, product images, import/export (3E) ───────────────
+    FileLink:
+      type: object
+      required: [url, expires_at]
+      properties:
+        url: { type: string, description: 'Path-absolute signed link (`/api/v1/files/content/{token}`); no bearer token needed.' }
+        expires_at: { type: string, format: date-time }
+    File:
+      type: object
+      required: [id, kind, filename, content_type, size_bytes, status, width, height, created_at, confirmed_at]
+      properties:
+        id: { type: string, format: uuid }
+        kind: { type: string, enum: [product_image, import, export] }
+        filename: { type: string, maxLength: 200 }
+        content_type: { type: string, description: 'Declared type while pending; the detected type once ready.' }
+        size_bytes: { type: integer, format: int64 }
+        status: { type: string, enum: [pending, ready] }
+        width: { type: [integer, 'null'], description: Images only. }
+        height: { type: [integer, 'null'], description: Images only. }
+        created_at: { type: string, format: date-time }
+        confirmed_at: { type: [string, 'null'], format: date-time }
+    FileEnvelope:
+      type: object
+      required: [success, data]
+      properties:
+        success: { type: boolean, const: true }
+        data: { $ref: '#/components/schemas/File' }
+    FileLinkEnvelope:
+      type: object
+      required: [success, data]
+      properties:
+        success: { type: boolean, const: true }
+        data: { $ref: '#/components/schemas/FileLink' }
+    UploadRequest:
+      type: object
+      required: [kind, filename, content_type, size_bytes]
+      additionalProperties: false
+      properties:
+        kind: { type: string, enum: [product_image, import] }
+        filename: { type: string, maxLength: 200 }
+        content_type:
+          type: string
+          description: |
+            product_image: `image/jpeg`, `image/png`. import: `text/csv`, the XLSX type, or what
+            browsers commonly report for CSV (`application/vnd.ms-excel`, `text/plain`,
+            `application/octet-stream`); the real type is detected at confirm.
+        size_bytes: { type: integer, format: int64, minimum: 1, description: 'Exact size. ≤ 5 MB for images, ≤ 10 MB for imports.' }
+    Upload:
+      type: object
+      required: [file, method, url, headers, expires_at]
+      properties:
+        file: { $ref: '#/components/schemas/File' }
+        method: { type: string, const: PUT }
+        url: { type: string }
+        headers: { type: object, additionalProperties: { type: string }, description: Send these headers with the PUT. }
+        expires_at: { type: string, format: date-time }
+    UploadEnvelope:
+      type: object
+      required: [success, data]
+      properties:
+        success: { type: boolean, const: true }
+        data: { $ref: '#/components/schemas/Upload' }
+    ImageLink:
+      type: object
+      required: [id, url, expires_at]
+      properties:
+        id: { type: string, format: uuid, description: The product image id. }
+        url: { type: string }
+        expires_at: { type: string, format: date-time }
+    ProductImage:
+      type: object
+      required: [id, file_id, position, content_type, width, height, url, url_expires_at]
+      properties:
+        id: { type: string, format: uuid }
+        file_id: { type: string, format: uuid }
+        position: { type: integer, minimum: 0, maximum: 9, description: 0 is the primary image. }
+        content_type: { type: string, enum: [image/jpeg, image/png] }
+        width: { type: [integer, 'null'] }
+        height: { type: [integer, 'null'] }
+        url: { type: [string, 'null'], description: Signed link valid for 5 minutes. }
+        url_expires_at: { type: [string, 'null'], format: date-time }
+    ProductImageListEnvelope:
+      type: object
+      required: [success, data]
+      properties:
+        success: { type: boolean, const: true }
+        data: { type: array, maxItems: 10, items: { $ref: '#/components/schemas/ProductImage' } }
+    DataKind:
+      type: string
+      enum: [products, customers, price_list_items]
+      description: |
+        products: simple products keyed by SKU (products with variants are matched for update
+        but not created). customers: matched by code, else GSTIN; addresses apply on create
+        only. price_list_items: prices of one price list (`price_list_id`), keyed by SKU.
+    ImportRequest:
+      type: object
+      required: [kind, file_id]
+      additionalProperties: false
+      properties:
+        kind: { $ref: '#/components/schemas/DataKind' }
+        file_id: { type: string, format: uuid, description: A confirmed `import` file. }
+        options:
+          type: object
+          properties:
+            price_list_id: { type: string, format: uuid, description: Required for `price_list_items`. }
+    ImportJob:
+      type: object
+      required: [id, kind, file_id, filename, options, status, mode, total_rows, error_rows, create_rows,
+        update_rows, committed_rows, skipped_rows, failed_rows, error, created_at, validated_at,
+        commit_started_at, completed_at]
+      properties:
+        id: { type: string, format: uuid }
+        kind: { $ref: '#/components/schemas/DataKind' }
+        file_id: { type: string, format: uuid }
+        filename: { type: string }
+        options: { type: object }
+        status: { type: string, enum: [queued, validating, validated, committing, completed, failed] }
+        mode: { type: [string, 'null'], enum: [skip_duplicates, update_existing, null] }
+        total_rows: { type: integer }
+        error_rows: { type: integer }
+        create_rows: { type: integer, description: Valid rows that would create a record. }
+        update_rows: { type: integer, description: Valid rows that match an existing record. }
+        committed_rows: { type: integer }
+        skipped_rows: { type: integer }
+        failed_rows: { type: integer }
+        error: { type: [string, 'null'], description: Why the whole job failed. }
+        created_at: { type: string, format: date-time }
+        validated_at: { type: [string, 'null'], format: date-time }
+        commit_started_at: { type: [string, 'null'], format: date-time }
+        completed_at: { type: [string, 'null'], format: date-time }
+    ImportJobEnvelope:
+      type: object
+      required: [success, data]
+      properties:
+        success: { type: boolean, const: true }
+        data: { $ref: '#/components/schemas/ImportJob' }
+    ImportJobPageEnvelope:
+      type: object
+      required: [success, data, meta]
+      properties:
+        success: { type: boolean, const: true }
+        data: { type: array, items: { $ref: '#/components/schemas/ImportJob' } }
+        meta: { $ref: '#/components/schemas/PageMeta' }
+    ImportRow:
+      type: object
+      required: [row_no, data, errors, status, action, target_id, message]
+      properties:
+        row_no: { type: integer, minimum: 1, description: Line (CSV) or row (XLSX) number in the file. }
+        data: { type: object, additionalProperties: { type: string }, description: Cell values by column key. }
+        errors: { type: object, additionalProperties: { type: string }, description: Messages by column key. }
+        status: { type: string, enum: [valid, error, committed, skipped, failed] }
+        action: { type: [string, 'null'], enum: [create, update, null] }
+        target_id: { type: [string, 'null'], format: uuid, description: The record created or updated. }
+        message: { type: [string, 'null'], description: 'Outcome note, e.g. why a row was skipped or failed.' }
+    ImportRowPageEnvelope:
+      type: object
+      required: [success, data, meta]
+      properties:
+        success: { type: boolean, const: true }
+        data: { type: array, items: { $ref: '#/components/schemas/ImportRow' } }
+        meta: { $ref: '#/components/schemas/PageMeta' }
+    ExportRequest:
+      type: object
+      required: [kind]
+      additionalProperties: false
+      properties:
+        kind: { $ref: '#/components/schemas/DataKind' }
+        format: { type: string, enum: [csv, xlsx], default: xlsx }
+        params:
+          type: object
+          properties:
+            price_list_id: { type: string, format: uuid, description: Required for `price_list_items`. }
+            include_archived: { type: boolean, default: false }
+    ExportJob:
+      type: object
+      required: [id, kind, format, params, status, row_count, error, file_id, download, created_at, completed_at]
+      properties:
+        id: { type: string, format: uuid }
+        kind: { $ref: '#/components/schemas/DataKind' }
+        format: { type: string, enum: [csv, xlsx] }
+        params: { type: object }
+        status: { type: string, enum: [queued, running, completed, failed] }
+        row_count: { type: [integer, 'null'] }
+        error: { type: [string, 'null'] }
+        file_id: { type: [string, 'null'], format: uuid }
+        download: { oneOf: [{ $ref: '#/components/schemas/FileLink' }, { type: 'null' }], description: 'Single-job responses only, when completed.' }
+        created_at: { type: string, format: date-time }
+        completed_at: { type: [string, 'null'], format: date-time }
+    ExportJobEnvelope:
+      type: object
+      required: [success, data]
+      properties:
+        success: { type: boolean, const: true }
+        data: { $ref: '#/components/schemas/ExportJob' }
+    ExportJobPageEnvelope:
+      type: object
+      required: [success, data, meta]
+      properties:
+        success: { type: boolean, const: true }
+        data: { type: array, items: { $ref: '#/components/schemas/ExportJob' } }
+        meta: { $ref: '#/components/schemas/PageMeta' }

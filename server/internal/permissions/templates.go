@@ -1,0 +1,48 @@
+package permissions
+
+// RoleTemplate is a system role cloned into every new tenant (doc 07).
+type RoleTemplate struct {
+	Key         string
+	Name        string
+	Description string
+	IsOwner     bool     // implicitly holds every permission; cannot be edited
+	Permissions []string // ignored when IsOwner
+}
+
+// Templates are listed in display order. Later phases extend Permissions as
+// features are added; the catalogue sync grants newly introduced keys to the
+// existing system roles whose template includes them.
+var Templates = []RoleTemplate{
+	{Key: "owner", Name: "Owner", IsOwner: true,
+		Description: "Full access to everything, including ownership transfer."},
+	{Key: "admin", Name: "Admin",
+		Description: "Full access except ownership transfer.",
+		Permissions: []string{TenantSettingsView, TenantSettingsManage, OrgEntityView, OrgEntityManage,
+			OrgBranchView, OrgBranchManage, TeamRoleView, TeamMemberView, AuditLogView,
+			ProductView, ProductManage, ProductCostView, ProductMasterManage, TaxClassManage,
+			CustomerView, CustomerCreate, CustomerEdit, CustomerApprove, CustomerGroupManage,
+			PricingView, PricingManage}},
+	{Key: "manager", Name: "Manager",
+		Description: "Runs operations in assigned branches, approves, sees reports.",
+		Permissions: []string{TenantSettingsView, OrgEntityView, OrgBranchView, TeamRoleView, TeamMemberView,
+			ProductView, ProductManage, ProductMasterManage,
+			CustomerView, CustomerCreate, CustomerEdit, CustomerApprove, CustomerGroupManage,
+			PricingView, PricingManage}},
+	{Key: "accountant", Name: "Accountant",
+		Description: "Invoices, payments, balances, reports and period closing.",
+		Permissions: []string{TenantSettingsView, OrgEntityView, OrgBranchView,
+			ProductView, ProductCostView, TaxClassManage,
+			CustomerView, CustomerEdit, CustomerApprove, CustomerGroupManage, PricingView}},
+	{Key: "cashier", Name: "Cashier",
+		Description: "Point of sale, counter board and own sales history.",
+		Permissions: []string{OrgBranchView, ProductView, CustomerView, CustomerCreate, PricingView}},
+	{Key: "salesperson", Name: "Salesperson",
+		Description: "Customers, quotations and orders.",
+		Permissions: []string{OrgBranchView, ProductView, CustomerView, CustomerCreate, CustomerEdit, PricingView}},
+	{Key: "delivery", Name: "Delivery Staff",
+		Description: "Own deliveries, delivery proof and cash collection.",
+		Permissions: []string{OrgBranchView}},
+	{Key: "inventory_manager", Name: "Inventory Manager",
+		Description: "Products, stock documents, production and stock reports.",
+		Permissions: []string{OrgBranchView, ProductView, ProductManage, ProductMasterManage}},
+}

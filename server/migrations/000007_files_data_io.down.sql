@@ -1,0 +1,5 @@
+DROP TABLE IF EXISTS export_jobs;
+DROP TABLE IF EXISTS import_rows;
+DROP TABLE IF EXISTS import_jobs;
+DROP TABLE IF EXISTS product_images;
+DROP TABLE IF EXISTS files;
