@@ -1,0 +1,117 @@
+# NexusOS
+
+Multi-tenant business management, retail POS, billing and operations SaaS.
+Go modular monolith + React/TypeScript SPA on PostgreSQL and Redis.
+
+- **Design documents:** [docs/](docs/README.md). Start with [00-decisions.md](docs/00-decisions.md).
+- **Roadmap and phase status:** [docs/12-roadmap.md](docs/12-roadmap.md). Current: **Phase 2 (Identity, Tenancy, Access)**.
+
+## Repository layout
+
+| Path | Contents |
+|---|---|
+| `server/` | Go API (`cmd/api`), worker (`cmd/worker`), scheduler (`cmd/scheduler`), migration runner (`cmd/migrate`), SQL migrations, OpenAPI contract (`api/openapi.yaml`) |
+| `web/` | React + Vite frontend |
+| `deploy/` | Postgres init scripts for local development |
+| `compose.yaml` | Local stack: postgres, redis, migrate, api, worker, scheduler, web |
+| `.github/workflows/` | CI |
+
+## Prerequisites
+
+Go 1.27+, Node 22 with pnpm 9, Docker Desktop.
+
+## Run locally (recommended: API and web on the host)
+
+```sh
+# 1. Dependencies (Postgres 17 + Redis 7)
+docker compose up -d postgres redis
+
+# 2. Database schema (connects as the schema owner)
+cd server
+MIGRATE_DATABASE_URL="postgres://nexus_owner:nexus_owner_local@localhost:5432/nexusos?sslmode=disable" go run ./cmd/migrate up
+
+# 3. API on http://localhost:8080 (connects as the restricted nexus_api role)
+APP_ENV=local LOG_FORMAT=text \
+DATABASE_URL="postgres://nexus_api:nexus_api_local@localhost:5432/nexusos?sslmode=disable" \
+REDIS_URL="redis://localhost:6379/0" \
+CORS_ALLOWED_ORIGINS="http://localhost:5173" \
+go run ./cmd/api
+
+# 4. Worker (second terminal, in server/): sends email. With MAIL_DRIVER=log
+#    the emails, including verification and reset codes, are printed here.
+APP_ENV=local LOG_FORMAT=text MAIL_DRIVER=log \
+DATABASE_URL="postgres://nexus_worker:nexus_worker_local@localhost:5432/nexusos?sslmode=disable" \
+REDIS_URL="redis://localhost:6379/0" \
+go run ./cmd/worker
+#    Optional: the scheduler (hourly auth cleanup, daily audit partitions) runs
+#    with the same variables: go run ./cmd/scheduler
+
+# 5. Web on http://localhost:5173 (proxies /api, /healthz, /readyz to :8080)
+cd ../web && pnpm install && pnpm dev
+```
+
+On Windows PowerShell, set variables with `$env:NAME = "value"` before `go run`.
+
+**Auth secrets.** In `local`/`test`, if `AUTH_JWT_SEED` and `AUTH_OTP_SECRET` are not set the API generates them at startup. Sessions and pending codes then don't survive a restart, which is fine for development. Staging and production require both.
+
+**Upgrading a local database created before Phase 2.** The Postgres init script runs only on a fresh volume, so create the worker role once by hand:
+
+```sh
+docker compose exec postgres psql -U nexus_owner -d nexusos -c \
+  "CREATE ROLE nexus_worker LOGIN PASSWORD 'nexus_worker_local' IN ROLE nexus_platform"
+```
+
+Alternatively, `docker compose down -v` deletes all local data and starts clean.
+
+Full stack in containers (builds images; needs more disk space): `docker compose up --build`, then open http://localhost:3000.
+
+## Checks
+
+```sh
+# Server
+cd server
+go vet ./... && go test ./...                         # unit tests
+go test -tags=integration ./tests/...                 # integration: needs step 1 above;
+                                                      # creates and drops its own database
+
+# Web
+cd web
+pnpm lint && pnpm typecheck && pnpm test && pnpm build
+```
+
+## Endpoints
+
+The full contract is in [server/api/openapi.yaml](server/api/openapi.yaml), also served at `GET /api/v1/openapi.yaml`.
+
+| Group | Endpoints |
+|---|---|
+| System | `GET /healthz` (liveness), `GET /readyz` (Postgres, Redis, schema version), `GET /api/v1/system/info` |
+| Auth | `POST /api/v1/auth/register`, `register/resend`, `register/verify`, `login`, `refresh`, `logout`, `switch-tenant`, `password/forgot`, `password/reset` |
+| Me | `GET /api/v1/me`, `me/permissions`, `GET`/`PUT me/preferences`, `GET me/sessions`, `DELETE me/sessions/{id}`, `PUT me/password` |
+| Tenant | `GET /api/v1/tenant`, `GET`/`POST /business-entities`, `PATCH /business-entities/{id}`, `GET`/`POST /branches`, `PATCH /branches/{id}` |
+| Access | `GET /api/v1/roles`, `GET /api/v1/permissions/catalogue` |
+
+## Configuration
+
+API, worker and scheduler read the same variables.
+
+| Variable | Required | Default |
+|---|---|---|
+| `DATABASE_URL` | yes | API: `nexus_api` role; worker/scheduler: `nexus_worker` role |
+| `REDIS_URL` | yes | |
+| `APP_ENV` | | `local` (`local`, `test`, `staging`, `production`) |
+| `HTTP_ADDR` | | `:8080` |
+| `CORS_ALLOWED_ORIGINS` | | none (comma-separated; https required in staging/production) |
+| `TRUSTED_PROXIES` | | none. CIDRs allowed to set `X-Forwarded-For` (the reverse proxy in front of the API) |
+| `AUTH_JWT_SEED` | staging/production | generated in local/test. Base64 of exactly 32 bytes (Ed25519 seed) |
+| `AUTH_JWT_KEY_ID` | | `k1` |
+| `AUTH_OTP_SECRET` | staging/production | generated in local/test. Base64 of at least 32 bytes |
+| `AUTH_ACCESS_TTL` | | `15m` (max `1h`) |
+| `AUTH_COOKIE_SECURE` | | `false` in local/test, else `true` |
+| `MAIL_DRIVER` | | `log` in local/test (only allowed there), else `smtp` |
+| `MAIL_FROM`, `SMTP_HOST`, `SMTP_PORT`, `SMTP_USERNAME`, `SMTP_PASSWORD` | `SMTP_HOST` with smtp | |
+| `LOG_LEVEL` / `LOG_FORMAT` | | `info` / `json` |
+| `DB_MAX_CONNS` | | `20` |
+| `REQUEST_TIMEOUT` / `SHUTDOWN_TIMEOUT` | | `30s` / `30s` |
+
+Invalid configuration stops the process at startup with a list of every problem.
