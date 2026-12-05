@@ -1,0 +1,86 @@
+# 10 — API Structure & Endpoint Plan
+
+## Conventions
+- Base: `/api/v1`. JSON, `snake_case` fields. UUIDs as strings. Money/qty as decimal strings. Timestamps RFC 3339 UTC; business dates `YYYY-MM-DD`.
+- Success envelope: `{ "success": true, "data": ..., "meta": { pagination } }`.
+- Error envelope (PRD): `{ "success": false, "error": { "code", "message", "details", "request_id" } }`.
+- Headers in: `Authorization: Bearer`, `X-Request-ID` (optional, generated if absent), `X-Branch-ID` (hint), `Idempotency-Key` (critical POSTs), `If-Match` (version).
+- Headers out: `X-Request-ID`, `ETag` on versioned resources, `Retry-After` on 429/503.
+
+### Lists
+`GET /orders?page=1&page_size=25&sort=-required_by_at,number&status=confirmed,preparing&branch_id=...&date_from=...&date_to=...&q=...`
+- `page_size` max 100. Response `meta: {page, page_size, total, total_pages}`.
+- Cursor mode for feeds/selectors: `?cursor=...&limit=...` → `meta: {next_cursor}`; cursor = opaque base64 of (sort key, id).
+- `sort` fields validated against a per-endpoint allowlist mapping API names → SQL columns. Unknown field → 422. Always a final `id` tie-breaker for stable ordering.
+
+### Actions
+State changes are explicit action endpoints, not generic PATCH of `status`:
+`POST /orders/{id}/confirm`, `/cancel`, `/dispatch`, `/deliver`, `/handover`.
+
+## Endpoint catalogue (V1)
+
+**Auth (public / session)**
+`POST /auth/register` · `POST /auth/register/verify` · `POST /auth/register/resend` · `POST /auth/login` · `POST /auth/refresh` · `POST /auth/logout` · `POST /auth/password/forgot` · `POST /auth/password/reset` · `POST /auth/switch-tenant` · `GET /invitations/{token}` · `POST /invitations/{token}/accept`
+
+**Me**
+`GET /me` (user + memberships) · `GET /me/permissions` · `GET|PUT /me/preferences` · `GET|PUT /me/menu/{workspace}` · `DELETE /me/menu/{workspace}` (reset) · `GET|PUT /me/tables/{table_key}` · `GET /me/sessions` · `DELETE /me/sessions/{id}` · `PUT /me/password` · `GET|PUT /me/tours/{key}`
+
+**Onboarding**
+`GET /onboarding` · `PUT /onboarding/steps/{key}/draft` · `POST /onboarding/steps/{key}/complete` · `POST /onboarding/steps/{key}/skip` · `POST /onboarding/complete` · `GET /onboarding/checklist`
+
+**Tenant & org**
+`GET|PUT /tenant` · `GET|PUT /tenant/settings` · `CRUD /business-entities` · `CRUD /branches` · `POST /branches/{id}/archive`
+
+**Team & roles**
+`GET /team/members` · `PATCH /team/members/{id}` · `POST /team/members/{id}/suspend|activate|remove` · `POST /team/members/direct` · `CRUD /team/invitations` · `POST /team/invitations/{id}/resend|revoke` · `CRUD /roles` · `GET /permissions/catalogue`
+
+**Master data**
+`CRUD /categories|brands|units|tax-classes` · `CRUD /products` (+ `/products/{id}/variants`) · `POST /products/{id}/archive` · `GET /products/lookup?barcode=` · `CRUD /customers` (list filters: `type`, `group_id`, `price_group_id`, `approval_status`, `gst_registration`, `status`) · `POST /customers/{id}/approve|reject|archive` · `GET /customers/{id}/ledger|orders|invoices|payments` · `CRUD /customer-groups` · `CRUD /price-lists|price-groups` · `PUT /customers/{id}/prices` · `POST /pricing/resolve` (batch: customer, branch, variants → prices + source) · `POST /pricing/bulk-update`
+
+**Imports / exports / files**
+`GET /imports/templates/{kind}?format=csv|xlsx` · `GET|POST /imports` · `GET /imports/{id}` · `GET /imports/{id}/rows?status=error` · `POST /imports/{id}/commit {mode: skip_duplicates|update_existing}` · `GET|POST /exports` · `GET /exports/{id}` (download link when completed) · `POST /files/upload-url` · `PUT /files/content/{token}` (signed, no bearer) · `POST /files/{id}/confirm` · `GET /files/{id}/download-url` · `GET /files/content/{token}` (signed) · `GET|POST /products/{id}/images` · `PUT /products/{id}/images/order` · `DELETE /products/{id}/images/{imageId}`. Import and export jobs are private to the user who started them; kinds: `products`, `customers`, `price_list_items`.
+
+**Inventory**
+`GET /stock/balances` · `GET /stock/movements` · `CRUD /stock/documents` (adjustment, transfer, request, damage, production) · `POST /stock/documents/{id}/post|approve|cancel` · `GET /stock/low`
+
+**Retail**
+`POST /pos/sessions/open` · `POST /pos/sessions/{id}/close` · `POST /retail/sales` (checkout, idempotent) · `GET /retail/sales` · `POST /retail/sales/{id}/void` · `POST /retail/sales/{id}/refund` · `GET /retail/counter-board` · `POST /orders/{id}/fulfilment/{preparing|ready|handed_over}`
+
+**Orders & quotations**
+`CRUD /orders` (draft edit) · `POST /orders/{id}/confirm|start|ready|handover|complete|cancel` · `GET /orders/board` · `POST /orders/bulk-action` · `GET /order-types` · `CRUD /quotations` · `POST /quotations/{id}/send|approve|reject|convert`
+
+**Transfers**
+`POST /orders/{id}/transfers` · `GET /transfers?direction=incoming|outgoing` · `POST /transfers/{id}/accept|reject|cancel`
+
+**Delivery**
+`POST /dispatches` (one or more order lines with quantities, same customer; creates + finalises the invoice atomically, R10; Idempotency-Key) · `GET /dispatches` · `GET /dispatches/{id}` · `CRUD /drivers` · `CRUD /delivery-runs` · `POST /delivery-runs/{id}/stops` · `GET /deliveries/mine` · `POST /delivery-stops/{id}/out|delivered|failed` (+ proof file ids, COD collected, returns) · `GET /delivery-runs/{id}/sheet`
+
+**Billing**
+`CRUD /invoices` (draft) · `POST /invoices/early` (order lines + quantities, before the issuance point; reason required) · invoices at the issuance point are created by dispatch/handover/checkout, not by a separate endpoint · `POST /invoices/{id}/finalise|discard|cancel` · `POST /invoice-cancellations/{id}/approve|reject|review` · `GET /invoices/{id}/pdf` · `CRUD /credit-notes` · `POST /credit-notes/{id}/finalise` · `CRUD /payment-modes` · `CRUD /payments` · `POST /payments/{id}/allocate` · `POST /payments/{id}/cancel` · `POST /refunds` · `POST /payments/reconcile`
+
+**Finance**
+`CRUD /financial-years` · `POST /periods/{id}/lock|reopen` · `POST /financial-years/{id}/close` (async job) · `GET /financial-years/{id}/closing-report`
+
+**Reports**
+`GET /reports` (catalogue filtered by permission) · `GET /reports/{key}?filters` (paginated + totals) · `POST /reports/{key}/export {format: xlsx|pdf}` → export job
+
+**Notifications & realtime**
+`GET /notifications` (cursor) · `GET /notifications/unread-count` · `POST /notifications/{id}/read|archive` · `POST /notifications/read-all` · `GET|PUT /notifications/preferences` · `POST /notifications/devices` · `DELETE /notifications/devices/{token}` · `GET /events/stream` (SSE)
+
+**Search**
+`GET /search?q=&types=` · `GET /search/recent` · `POST /search/recent` · `DELETE /search/recent/{id}` · `DELETE /search/recent`
+
+**Printing**
+`CRUD /print-templates` · `POST /print-templates/{id}/duplicate|set-default` · `GET /print-templates/{id}/versions` · `GET /print/render/{doc_type}/{id}?template=` (HTML) · `GET /print/pdf/{doc_type}/{id}`
+
+**Audit**
+`GET /audit-logs?entity_type=&entity_id=&actor=&from=&to=`
+
+**Platform (platform admins only)**
+`GET /platform/tenants` · `GET /platform/tenants/{id}` · `POST /platform/tenants/{id}/suspend|resume` · `GET /platform/onboarding` · `POST /platform/support-access` (request) · tenant-side `POST /support-access/{id}/approve|revoke` · `GET /platform/health`
+
+**System**
+`GET /healthz` · `GET /readyz` · `GET /api/v1/openapi.yaml`
+
+## Notable error codes
+`VALIDATION_FAILED` · `UNAUTHENTICATED` · `TOKEN_EXPIRED` · `SESSION_REVOKED` · `FORBIDDEN` · `TENANT_SUSPENDED` · `BRANCH_ACCESS_DENIED` · `RESOURCE_NOT_FOUND` · `CONFLICT` · `VERSION_CONFLICT` · `INVALID_TRANSITION` · `IDEMPOTENCY_KEY_REUSED` · `ONBOARDING_INCOMPLETE` · `INSUFFICIENT_STOCK` · `CREDIT_LIMIT_EXCEEDED` · `PERIOD_LOCKED` · `PRICE_CHANGED` · `TAX_RULE_UNRESOLVED` · `TAX_STATUTORY_BLOCK` · `USE_CREDIT_NOTE` · `OVER_DISPATCH` · `ALREADY_INVOICED` · `OTP_INVALID` · `OTP_EXPIRED` · `RATE_LIMITED` · `INTERNAL_ERROR`
