@@ -32,11 +32,14 @@ type Config struct {
 	DBMaxConns         int32
 	RedisURL           string
 	CORSAllowedOrigins []string
-	TrustedProxies     []netip.Prefix // peers allowed to set X-Forwarded-For
-	LogLevel           slog.Level
-	LogFormat          string // "json" or "text"
-	ShutdownTimeout    time.Duration
-	RequestTimeout     time.Duration
+	// AppBaseURL is the web app's public origin, used in links sent by email
+	// (invitations). APP_BASE_URL; required in staging/production.
+	AppBaseURL      string
+	TrustedProxies  []netip.Prefix // peers allowed to set X-Forwarded-For
+	LogLevel        slog.Level
+	LogFormat       string // "json" or "text"
+	ShutdownTimeout time.Duration
+	RequestTimeout  time.Duration
 
 	Auth    Auth
 	Mail    Mail
@@ -157,6 +160,22 @@ func load(lookup func(string) (string, bool)) (Config, error) {
 			continue
 		}
 		cfg.CORSAllowedOrigins = append(cfg.CORSAllowedOrigins, o)
+	}
+
+	cfg.AppBaseURL = strings.TrimRight(strings.TrimSpace(get("APP_BASE_URL", "")), "/")
+	switch {
+	case cfg.AppBaseURL == "" && cfg.IsProduction():
+		errs = append(errs, fmt.Errorf("APP_BASE_URL is required in %s", cfg.Env))
+	case cfg.AppBaseURL == "":
+		cfg.AppBaseURL = "http://localhost:5173"
+	default:
+		u, err := url.Parse(cfg.AppBaseURL)
+		switch {
+		case err != nil || u.Scheme == "" || u.Host == "" || u.Path != "" || u.RawQuery != "":
+			errs = append(errs, fmt.Errorf("APP_BASE_URL: use an origin such as https://app.example.com, got %q", cfg.AppBaseURL))
+		case cfg.IsProduction() && u.Scheme != "https":
+			errs = append(errs, fmt.Errorf("APP_BASE_URL must use https in %s", cfg.Env))
+		}
 	}
 
 	for _, p := range strings.Split(get("TRUSTED_PROXIES", ""), ",") {

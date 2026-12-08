@@ -89,6 +89,7 @@ func productionSecrets() map[string]string {
 		"AUTH_OTP_SECRET":     base64.StdEncoding.EncodeToString(make([]byte, 32)),
 		"SMTP_HOST":           "smtp.example.com",
 		"STORAGE_SIGNING_KEY": base64.StdEncoding.EncodeToString(make([]byte, 32)),
+		"APP_BASE_URL":        "https://app.example.com",
 	}
 }
 
@@ -134,5 +135,40 @@ func TestProductionRules(t *testing.T) {
 		if _, err := load(lookupFrom(bad)); err == nil {
 			t.Errorf("%s=%s accepted in production", key, val)
 		}
+	}
+}
+
+func TestAppBaseURL(t *testing.T) {
+	cfg, err := load(lookupFrom(validEnv()))
+	if err != nil || cfg.AppBaseURL != "http://localhost:5173" {
+		t.Fatalf("local default: %q %v", cfg.AppBaseURL, err)
+	}
+	tests := []struct {
+		name, env, url string
+		wantErr        bool
+	}{
+		{"trailing slash trimmed", "local", "http://localhost:3000/", false},
+		{"path rejected", "local", "http://localhost:3000/app", true},
+		{"production requires https", "production", "http://app.example.com", true},
+		{"production requires a value", "production", "", true},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			m := validEnv()
+			m["APP_ENV"] = tt.env
+			if tt.env == "production" {
+				for k, v := range productionSecrets() {
+					m[k] = v
+				}
+			}
+			m["APP_BASE_URL"] = tt.url
+			cfg, err := load(lookupFrom(m))
+			if (err != nil) != tt.wantErr {
+				t.Fatalf("err = %v, wantErr %v", err, tt.wantErr)
+			}
+			if err == nil && strings.HasSuffix(cfg.AppBaseURL, "/") {
+				t.Errorf("trailing slash kept: %q", cfg.AppBaseURL)
+			}
+		})
 	}
 }

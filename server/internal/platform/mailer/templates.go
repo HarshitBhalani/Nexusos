@@ -13,6 +13,7 @@ const (
 	TplPasswordResetCode  = "password_reset_code"
 	TplPasswordChanged    = "password_changed"
 	TplSessionRevoked     = "session_revoked_reuse"
+	TplTeamInvitation     = "team_invitation"
 )
 
 // Render builds the message for a template. Unknown templates are an error.
@@ -44,6 +45,11 @@ func Render(template, to string, data map[string]string) (Message, error) {
 		subject = "We signed out a NexusOS session for your safety"
 		body = fmt.Sprintf("Hi %s,\n\nWe detected an old sign-in token being reused, which can mean it was "+
 			"copied from your device. We signed that session out. If you didn't expect this, change your password.\n", name)
+	case TplTeamInvitation:
+		subject = fmt.Sprintf("%s invited you to %s on NexusOS", data["inviter"], data["business"])
+		body = fmt.Sprintf("Hi,\n\n%s has invited you to join %s on NexusOS.\n\nAccept the invitation: %s\n\n"+
+			"The link expires in %s days. If you weren't expecting this, you can ignore this email.\n",
+			data["inviter"], data["business"], data["link"], data["days"])
 	default:
 		return Message{}, fmt.Errorf("unknown email template %q", template)
 	}

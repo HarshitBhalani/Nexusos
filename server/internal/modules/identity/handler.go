@@ -51,6 +51,13 @@ func (h *Handler) Routes(r chi.Router, g Guards) {
 		r.Post("/password/reset", h.reset)
 		r.With(g.Authenticate).Post("/switch-tenant", h.switchTenant)
 	})
+	// Invitation tokens travel in the body, never the URL, so they stay out
+	// of access logs.
+	r.Route("/invitations", func(r chi.Router) {
+		r.Post("/preview", h.previewInvitation)
+		r.Post("/accept", h.acceptInvitation)
+		r.With(g.Authenticate).Post("/join", h.joinInvitation)
+	})
 	r.Route("/me", func(r chi.Router) {
 		r.Use(g.Authenticate)
 		r.Get("/", h.me)
@@ -59,6 +66,8 @@ func (h *Handler) Routes(r chi.Router, g Guards) {
 		r.Put("/preferences", h.updatePreferences)
 		r.With(g.RequireTenant).Get("/tables/{key}", h.tablePreferences)
 		r.With(g.RequireTenant).Put("/tables/{key}", h.saveTablePreferences)
+		r.With(g.RequireTenant).Get("/tours", h.tours)
+		r.With(g.RequireTenant).Put("/tours/{key}", h.saveTour)
 		r.Get("/sessions", h.sessions)
 		r.Delete("/sessions/{id}", h.revokeSession)
 		r.Put("/password", h.changePassword)
@@ -275,6 +284,11 @@ type myPermissions struct {
 	IsOwner     bool     `json:"is_owner"`
 	AllBranches bool     `json:"all_branches"`
 	BranchIDs   []string `json:"branch_ids"`
+	// TenantStatus lets the client route to onboarding; EnabledModules
+	// decides which workspaces it offers. Everyone needs both, not only
+	// holders of tenant.settings.view.
+	TenantStatus   string   `json:"tenant_status"`
+	EnabledModules []string `json:"enabled_modules"`
 }
 
 func (h *Handler) permissions(w http.ResponseWriter, r *http.Request) {
@@ -287,6 +301,13 @@ func (h *Handler) permissions(w http.ResponseWriter, r *http.Request) {
 	if out.BranchIDs == nil {
 		out.BranchIDs = []string{}
 	}
+	out.TenantStatus = a.TenantStatus
+	modules, err := h.svc.EnabledModules(r.Context())
+	if err != nil {
+		h.fail(w, r, err)
+		return
+	}
+	out.EnabledModules = modules
 	respond.JSON(w, http.StatusOK, out)
 }
 
@@ -371,4 +392,83 @@ func (h *Handler) saveTablePreferences(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	respond.JSON(w, http.StatusOK, p)
+}
+
+func (h *Handler) tours(w http.ResponseWriter, r *http.Request) {
+	t, err := h.svc.Tours(r.Context())
+	if err != nil {
+		h.fail(w, r, err)
+		return
+	}
+	respond.JSON(w, http.StatusOK, t)
+}
+
+func (h *Handler) saveTour(w http.ResponseWriter, r *http.Request) {
+	var in struct {
+		Status string `json:"status"`
+	}
+	if err := httpx.DecodeJSON(r, &in); err != nil {
+		h.fail(w, r, err)
+		return
+	}
+	t, err := h.svc.SaveTour(r.Context(), chi.URLParam(r, "key"), in.Status)
+	if err != nil {
+		h.fail(w, r, err)
+		return
+	}
+	respond.JSON(w, http.StatusOK, t)
+}
+
+// ───────────────────────────── Invitations ─────────────────────────────
+
+func (h *Handler) previewInvitation(w http.ResponseWriter, r *http.Request) {
+	var in struct {
+		Token string `json:"token"`
+	}
+	if err := httpx.DecodeJSON(r, &in); err != nil {
+		h.fail(w, r, err)
+		return
+	}
+	out, err := h.svc.PreviewInvitation(r.Context(), in.Token)
+	if err != nil {
+		h.fail(w, r, err)
+		return
+	}
+	w.Header().Set("Cache-Control", "no-store")
+	respond.JSON(w, http.StatusOK, out)
+}
+
+func (h *Handler) acceptInvitation(w http.ResponseWriter, r *http.Request) {
+	var in struct {
+		Token string `json:"token"`
+		AcceptInvitationInput
+	}
+	if err := httpx.DecodeJSON(r, &in); err != nil {
+		h.fail(w, r, err)
+		return
+	}
+	out, err := h.svc.AcceptInvitation(r.Context(), in.Token, in.AcceptInvitationInput)
+	if err != nil {
+		h.fail(w, r, err)
+		return
+	}
+	h.issued(w, http.StatusCreated, out)
+}
+
+func (h *Handler) joinInvitation(w http.ResponseWriter, r *http.Request) {
+	var in struct {
+		Token string `json:"token"`
+	}
+	if err := httpx.DecodeJSON(r, &in); err != nil {
+		h.fail(w, r, err)
+		return
+	}
+	p := principal(r)
+	out, err := h.svc.JoinInvitation(r.Context(), p.UserID, p.SessionID, in.Token)
+	if err != nil {
+		h.fail(w, r, err)
+		return
+	}
+	w.Header().Set("Cache-Control", "no-store")
+	respond.JSON(w, http.StatusOK, out)
 }

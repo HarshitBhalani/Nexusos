@@ -445,6 +445,9 @@ func (s *Service) createAccount(ctx context.Context, tx pgx.Tx, email string, p 
 	if _, err := tx.Exec(ctx, `INSERT INTO tenant_settings (tenant_id) VALUES ($1)`, tenantID); err != nil {
 		return uuid.Nil, uuid.Nil, err
 	}
+	if _, err := tx.Exec(ctx, `SELECT seed_payment_modes($1)`, tenantID); err != nil {
+		return uuid.Nil, uuid.Nil, fmt.Errorf("seed payment modes: %w", err)
+	}
 	ownerRole, err := cloneRoleTemplates(ctx, tx, tenantID)
 	if err != nil {
 		return uuid.Nil, uuid.Nil, err

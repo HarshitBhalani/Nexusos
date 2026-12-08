@@ -137,3 +137,10 @@ func HashRefreshToken(raw string) []byte {
 	sum := sha256.Sum256([]byte(raw))
 	return sum[:]
 }
+
+// NewOpaqueToken returns a random 256-bit URL-safe token and its SHA-256
+// hash, for links sent by email (invitations). Only the hash is stored.
+func NewOpaqueToken() (raw string, hash []byte, err error) { return NewRefreshToken() }
+
+// HashOpaqueToken hashes a presented opaque token for lookup.
+func HashOpaqueToken(raw string) []byte { return HashRefreshToken(raw) }

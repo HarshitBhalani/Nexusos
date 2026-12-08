@@ -161,3 +161,15 @@ func normaliseTablePreferences(in *TablePreferencesInput) error {
 	}
 	return f.Err()
 }
+
+// EnabledModules returns the active tenant's enabled workspaces.
+func (s *Service) EnabledModules(ctx context.Context) ([]string, error) {
+	out := []string{}
+	err := s.tx.WithTenantTx(ctx, func(tx pgx.Tx) error {
+		return tx.QueryRow(ctx, `SELECT enabled_modules FROM tenant_settings WHERE tenant_id = app_current_tenant()`).Scan(&out)
+	})
+	if out == nil {
+		out = []string{}
+	}
+	return out, err
+}

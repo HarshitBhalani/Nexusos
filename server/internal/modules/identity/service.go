@@ -34,14 +34,15 @@ type Policy struct {
 	SessionMaxAge     time.Duration // absolute
 	RefreshRaceGrace  time.Duration // a just-rotated token is a race, not theft
 
-	LoginPerEmail  ratelimit.Rule
-	LoginPerIP     ratelimit.Rule
-	RegisterPerIP  ratelimit.Rule
-	VerifyPerIP    ratelimit.Rule
-	ForgotPerEmail ratelimit.Rule
-	ForgotPerIP    ratelimit.Rule
-	ResetPerIP     ratelimit.Rule
-	RefreshPerIP   ratelimit.Rule
+	LoginPerEmail   ratelimit.Rule
+	LoginPerIP      ratelimit.Rule
+	RegisterPerIP   ratelimit.Rule
+	VerifyPerIP     ratelimit.Rule
+	ForgotPerEmail  ratelimit.Rule
+	ForgotPerIP     ratelimit.Rule
+	ResetPerIP      ratelimit.Rule
+	RefreshPerIP    ratelimit.Rule
+	InvitationPerIP ratelimit.Rule
 }
 
 func DefaultPolicy() Policy {
@@ -56,14 +57,15 @@ func DefaultPolicy() Policy {
 		SessionMaxAge:     90 * 24 * time.Hour,
 		RefreshRaceGrace:  10 * time.Second,
 
-		LoginPerEmail:  ratelimit.Rule{Name: "login_email", Limit: 5, Window: time.Minute},
-		LoginPerIP:     ratelimit.Rule{Name: "login_ip", Limit: 20, Window: time.Minute},
-		RegisterPerIP:  ratelimit.Rule{Name: "register_ip", Limit: 3, Window: time.Hour},
-		VerifyPerIP:    ratelimit.Rule{Name: "verify_ip", Limit: 30, Window: 10 * time.Minute},
-		ForgotPerEmail: ratelimit.Rule{Name: "forgot_email", Limit: 3, Window: time.Hour},
-		ForgotPerIP:    ratelimit.Rule{Name: "forgot_ip", Limit: 10, Window: time.Hour},
-		ResetPerIP:     ratelimit.Rule{Name: "reset_ip", Limit: 20, Window: 10 * time.Minute},
-		RefreshPerIP:   ratelimit.Rule{Name: "refresh_ip", Limit: 120, Window: time.Minute},
+		LoginPerEmail:   ratelimit.Rule{Name: "login_email", Limit: 5, Window: time.Minute},
+		LoginPerIP:      ratelimit.Rule{Name: "login_ip", Limit: 20, Window: time.Minute},
+		RegisterPerIP:   ratelimit.Rule{Name: "register_ip", Limit: 3, Window: time.Hour},
+		VerifyPerIP:     ratelimit.Rule{Name: "verify_ip", Limit: 30, Window: 10 * time.Minute},
+		ForgotPerEmail:  ratelimit.Rule{Name: "forgot_email", Limit: 3, Window: time.Hour},
+		ForgotPerIP:     ratelimit.Rule{Name: "forgot_ip", Limit: 10, Window: time.Hour},
+		ResetPerIP:      ratelimit.Rule{Name: "reset_ip", Limit: 20, Window: 10 * time.Minute},
+		RefreshPerIP:    ratelimit.Rule{Name: "refresh_ip", Limit: 120, Window: time.Minute},
+		InvitationPerIP: ratelimit.Rule{Name: "invitation_ip", Limit: 30, Window: 10 * time.Minute},
 	}
 }
 
@@ -77,6 +79,7 @@ type Service struct {
 	guard   *ratelimit.LoginGuard
 	log     *slog.Logger
 	policy  Policy
+	access  AccessInvalidator
 }
 
 type Deps struct {
@@ -87,11 +90,19 @@ type Deps struct {
 	Jobs   jobs.Enqueuer
 	Log    *slog.Logger
 	Policy Policy
+	// Access drops cached tenant access when an invitation reactivates a
+	// membership. Optional.
+	Access AccessInvalidator
+}
+
+// AccessInvalidator is satisfied by *access.Loader.
+type AccessInvalidator interface {
+	Invalidate(ctx context.Context, tenantID, membershipID uuid.UUID) error
 }
 
 func NewService(d Deps) *Service {
 	return &Service{tx: d.Tx, rdb: d.Redis, tokens: d.Tokens, otp: d.OTP, jobs: d.Jobs,
-		limiter: ratelimit.New(d.Redis), guard: ratelimit.NewLoginGuard(d.Redis), log: d.Log, policy: d.Policy}
+		limiter: ratelimit.New(d.Redis), guard: ratelimit.NewLoginGuard(d.Redis), log: d.Log, policy: d.Policy, access: d.Access}
 }
 
 // ───────────────────────────── Result types ─────────────────────────────
