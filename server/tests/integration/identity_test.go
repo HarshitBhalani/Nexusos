@@ -23,15 +23,20 @@ import (
 	"github.com/nexusos/nexusos/server/internal/access"
 	"github.com/nexusos/nexusos/server/internal/auth"
 	"github.com/nexusos/nexusos/server/internal/middleware"
+	"github.com/nexusos/nexusos/server/internal/modules/billing"
 	"github.com/nexusos/nexusos/server/internal/modules/catalog"
 	"github.com/nexusos/nexusos/server/internal/modules/customers"
 	"github.com/nexusos/nexusos/server/internal/modules/dataio"
 	"github.com/nexusos/nexusos/server/internal/modules/files"
 	"github.com/nexusos/nexusos/server/internal/modules/identity"
+	"github.com/nexusos/nexusos/server/internal/modules/inventory"
+	"github.com/nexusos/nexusos/server/internal/modules/onboarding"
 	"github.com/nexusos/nexusos/server/internal/modules/org"
 	"github.com/nexusos/nexusos/server/internal/modules/pricing"
+	"github.com/nexusos/nexusos/server/internal/modules/receivables"
 	"github.com/nexusos/nexusos/server/internal/modules/system"
 	"github.com/nexusos/nexusos/server/internal/modules/taxes"
+	"github.com/nexusos/nexusos/server/internal/modules/team"
 	"github.com/nexusos/nexusos/server/internal/platform/database"
 	"github.com/nexusos/nexusos/server/internal/platform/httpserver"
 	"github.com/nexusos/nexusos/server/internal/platform/jobs"
@@ -104,10 +109,14 @@ func relaxedPolicy() identity.Policy {
 	lift(&p.ForgotPerEmail)
 	lift(&p.ResetPerIP)
 	lift(&p.RefreshPerIP)
+	lift(&p.InvitationPerIP)
 	p.MaxSendsPerHour = 10_000
 	p.ResendCooldown = 0
 	return p
 }
+
+// teamPolicy has no resend cooldown so tests can resend immediately.
+var teamPolicy = team.Policy{InvitationTTL: 7 * 24 * time.Hour, ResendCooldown: 0, MaxSends: 3}
 
 func newApp(t *testing.T, policy identity.Policy) *app {
 	t.Helper()
@@ -133,8 +142,9 @@ func newApp(t *testing.T, policy identity.Policy) *app {
 	}
 	mail := &outbox{}
 	txm := database.NewTxManager(db)
-	svc := identity.NewService(identity.Deps{Tx: txm, Redis: rdb, Tokens: tokens, OTP: otp, Jobs: mail, Log: log, Policy: policy})
 	loader := access.NewLoader(txm, rdb)
+	svc := identity.NewService(identity.Deps{Tx: txm, Redis: rdb, Tokens: tokens, OTP: otp, Jobs: mail, Log: log,
+		Policy: policy, Access: loader})
 	sys := system.NewHandler(system.Info{Name: "NexusOS", Version: "test", Environment: "test"}, log)
 	store, err := storage.NewLocal(t.TempDir())
 	if err != nil {
@@ -147,6 +157,7 @@ func newApp(t *testing.T, policy identity.Policy) *app {
 	dataSvc := dataio.NewService(txm, filesSvc, catalogSvc, customersSvc, pricingSvc, nil)
 	dataSvc.SetQueue(inlineQueue{dataSvc})
 	requirePerm := func(key string) func(http.Handler) http.Handler { return middleware.RequirePermission(key, log) }
+	taxesSvc := taxes.NewService(txm, false)
 	router := httpserver.NewRouter(httpserver.Deps{
 		Log: log, RequestTimeout: 10 * time.Second, System: sys,
 		AllowedOrigins: []string{"http://localhost:5173"},
@@ -158,12 +169,19 @@ func newApp(t *testing.T, policy identity.Policy) *app {
 		Identity: identity.NewHandler(svc, log, false),
 		Tenant: []httpserver.TenantModule{
 			org.NewHandler(org.NewService(txm), log, requirePerm),
+			onboarding.NewHandler(onboarding.NewService(txm, loader), log, requirePerm),
+			team.NewHandler(team.NewService(team.Deps{Tx: txm, Access: loader, Jobs: mail, Log: log,
+				AppBaseURL: "http://localhost:5173", Policy: teamPolicy}), log, requirePerm),
 			catalog.NewHandler(catalogSvc, log, requirePerm),
 			customers.NewHandler(customersSvc, log, requirePerm),
 			pricing.NewHandler(pricingSvc, log, requirePerm),
+			inventory.NewHandler(inventory.NewService(txm), log, requirePerm),
 			files.NewHandler(filesSvc, log),
 			dataio.NewHandler(dataSvc, log),
-			taxes.NewHandler(taxes.NewService(txm, false), log, requirePerm),
+			taxes.NewHandler(taxesSvc, log, requirePerm),
+			billing.NewHandler(billing.NewService(txm, taxesSvc, pricingSvc), log, requirePerm,
+				middleware.Idempotency(db, 24*time.Hour, log)),
+			receivables.NewHandler(receivables.NewService(txm), log, requirePerm),
 		},
 	})
 	srv := httptest.NewServer(router)
@@ -238,7 +256,7 @@ func (a *app) do(t *testing.T, method, path string, body any, c call) resp {
 func (r resp) must(t *testing.T, status int) resp {
 	t.Helper()
 	if r.status != status {
-		t.Fatalf("status %d (%s), want %d; data=%s", r.status, r.Error.Code, status, r.Data)
+		t.Fatalf("status %d (%s %v), want %d; data=%s", r.status, r.Error.Code, r.Error.Details, status, r.Data)
 	}
 	return r
 }

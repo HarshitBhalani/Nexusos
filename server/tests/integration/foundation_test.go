@@ -80,12 +80,25 @@ func TestAppRolePrivileges(t *testing.T) {
 
 	const insufficientPrivilege = "42501"
 	denied := map[string]string{
-		"update audit_logs":       `UPDATE audit_logs SET reason = 'tampered'`,
-		"delete audit_logs":       `DELETE FROM audit_logs`,
-		"delete outbox_events":    `DELETE FROM outbox_events`,
-		"create table":            `CREATE TABLE should_fail (id int)`,
-		"run partition function":  `SELECT audit_logs_ensure_partitions(1)`,
-		"write schema_migrations": `UPDATE schema_migrations SET dirty = true`,
+		"update audit_logs":        `UPDATE audit_logs SET reason = 'tampered'`,
+		"delete audit_logs":        `DELETE FROM audit_logs`,
+		"delete outbox_events":     `DELETE FROM outbox_events`,
+		"create table":             `CREATE TABLE should_fail (id int)`,
+		"run partition function":   `SELECT audit_logs_ensure_partitions(1)`,
+		"write schema_migrations":  `UPDATE schema_migrations SET dirty = true`,
+		"update stock_movements":   `UPDATE stock_movements SET qty = 1`,
+		"delete stock_movements":   `DELETE FROM stock_movements`,
+		"delete invoices":          `DELETE FROM invoices`,
+		"update invoice_items":     `UPDATE invoice_items SET qty = 1`,
+		"delete payments":          `DELETE FROM payments`,
+		"update allocations":       `UPDATE payment_allocations SET amount = 1`,
+		"update ledger_entries":    `UPDATE ledger_entries SET debit = 0`,
+		"delete ledger_entries":    `DELETE FROM ledger_entries`,
+		"delete credit_notes":      `DELETE FROM credit_notes`,
+		"update credit_notes":      `UPDATE credit_notes SET grand_total = 0`,
+		"update credit_note_items": `UPDATE credit_note_items SET qty = 1`,
+		"delete refunds":           `DELETE FROM refunds`,
+		"delete pos_sessions":      `DELETE FROM pos_sessions`,
 	}
 	for name, stmt := range denied {
 		t.Run(name, func(t *testing.T) {
