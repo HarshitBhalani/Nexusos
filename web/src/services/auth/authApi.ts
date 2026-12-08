@@ -3,12 +3,14 @@ import { apiGet, apiSend, apiSendNoContent, type ApiRequestConfig } from '@/serv
 import {
   authSessionSchema,
   invitationPreviewSchema,
+  myBranchSchema,
   myPermissionsSchema,
   preferencesSchema,
   registrationSchema,
   sessionSchema,
   type AuthSession,
   type InvitationPreview,
+  type MyBranch,
   type MyPermissions,
   type Preferences,
   type Registration,
@@ -110,6 +112,12 @@ export const invitationApi = {
 
 export const meApi = {
   permissions: (): Promise<MyPermissions> => apiGet('/api/v1/me/permissions', myPermissionsSchema),
+  branches: (every = false): Promise<MyBranch[]> =>
+    apiGet(
+      '/api/v1/me/branches',
+      z.array(myBranchSchema),
+      every ? { params: { all: 'true' } } : undefined,
+    ),
   preferences: (): Promise<Preferences> => apiGet('/api/v1/me/preferences', preferencesSchema),
   updatePreferences: (update: Partial<Preferences>): Promise<Preferences> =>
     apiSend('PUT', '/api/v1/me/preferences', update, preferencesSchema),

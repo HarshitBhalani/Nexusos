@@ -1,6 +1,7 @@
 import {
   DashboardOutlined,
   DatabaseOutlined,
+  InboxOutlined,
   PercentageOutlined,
   SettingOutlined,
   ShoppingOutlined,
@@ -152,6 +153,32 @@ const PRICING: NavItem = {
   ],
 };
 
+const INVENTORY: NavItem = {
+  key: 'inventory',
+  label: 'Inventory',
+  icon: <InboxOutlined />,
+  children: [
+    {
+      key: 'inventory/stock',
+      label: 'Stock',
+      path: 'inventory/stock',
+      permission: 'inventory.stock.view',
+    },
+    {
+      key: 'inventory/documents',
+      label: 'Stock documents',
+      path: 'inventory/documents',
+      permission: 'inventory.stock.view',
+    },
+    {
+      key: 'inventory/movements',
+      label: 'Movements',
+      path: 'inventory/movements',
+      permission: 'inventory.stock.view',
+    },
+  ],
+};
+
 /** Imports and exports are private to the user; each page checks per-kind permissions. */
 const DATA: NavItem = {
   key: 'data',
@@ -170,9 +197,9 @@ const LOOKUPS: readonly NavItem[] = [
 ];
 
 export const NAVIGATION: Readonly<Record<Workspace, readonly NavItem[]>> = {
-  retail: [OVERVIEW, ...LOOKUPS, SYSTEM],
-  bulk: [OVERVIEW, ...LOOKUPS, SYSTEM],
-  management: [OVERVIEW, CATALOGUE, CUSTOMERS, PRICING, DATA, SETTINGS, SYSTEM],
+  retail: [OVERVIEW, ...LOOKUPS, INVENTORY, SYSTEM],
+  bulk: [OVERVIEW, ...LOOKUPS, INVENTORY, SYSTEM],
+  management: [OVERVIEW, CATALOGUE, CUSTOMERS, PRICING, INVENTORY, DATA, SETTINGS, SYSTEM],
 };
 
 /** Removes items the user may not see, and groups left without children. */

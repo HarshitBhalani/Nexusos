@@ -68,6 +68,17 @@ export const myPermissionsSchema = z.object({
 });
 export type MyPermissions = z.infer<typeof myPermissionsSchema>;
 
+/** A branch the user may work in (GET /me/branches). */
+export const myBranchSchema = z.object({
+  id: z.string(),
+  name: z.string(),
+  code: z.string(),
+  is_default: z.boolean(),
+  /** False for branches listed only as a transfer destination (all=true). */
+  accessible: z.boolean(),
+});
+export type MyBranch = z.infer<typeof myBranchSchema>;
+
 export const sessionSchema = z.object({
   id: z.string(),
   user_agent: z.string().nullable(),

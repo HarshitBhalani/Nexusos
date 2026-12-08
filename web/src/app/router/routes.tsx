@@ -27,6 +27,14 @@ import { RegisterPage } from '@/modules/auth/pages/RegisterPage';
 import { ResetPasswordPage } from '@/modules/auth/pages/ResetPasswordPage';
 import { VerifyRegistrationPage } from '@/modules/auth/pages/VerifyRegistrationPage';
 import { InvitationPage } from '@/modules/auth/pages/InvitationPage';
+import {
+  DocumentCreatePage,
+  DocumentDetailPage,
+  DocumentEditPage,
+  DocumentsPage,
+  MovementsPage,
+  StockPage,
+} from '@/modules/inventory';
 import { OnboardingPage } from '@/modules/onboarding';
 import { TeamPage } from '@/modules/team';
 import { ErrorCodePage, NotFoundPage } from '@/modules/errors/pages/ErrorCodePage';
@@ -127,6 +135,26 @@ const masterDataRoutes: RouteObject[] = [
   },
 ];
 
+const STOCK_VIEW = 'inventory.stock.view';
+
+/** Stock levels, movements and stock documents (docs/12-roadmap.md, Phase 5D). */
+const inventoryRoutes: RouteObject[] = [
+  {
+    path: 'inventory',
+    handle: { breadcrumb: 'Inventory', workspace: true } satisfies RouteHandle,
+    children: [
+      { index: true, element: <Navigate to="stock" replace /> },
+      page('stock', StockPage, 'Stock', STOCK_VIEW),
+      page('movements', MovementsPage, 'Movements', STOCK_VIEW),
+      page('documents', DocumentsPage, 'Stock documents', STOCK_VIEW, [
+        page('new', DocumentCreatePage, 'New document', 'inventory.document.manage'),
+        page(':documentId', DocumentDetailPage, 'Document', STOCK_VIEW),
+        page(':documentId/edit', DocumentEditPage, 'Edit', 'inventory.document.manage'),
+      ]),
+    ],
+  },
+];
+
 const SETTINGS_COMPONENTS: Readonly<Record<SettingsPageKey, ComponentType>> = {
   'settings/sessions': SessionsPage,
   'settings/password': ChangePasswordPage,
@@ -208,6 +236,7 @@ export const appRoutes: RouteObject[] = [
                         handle: { breadcrumb: 'Overview', workspace: true } satisfies RouteHandle,
                       },
                       ...masterDataRoutes,
+                      ...inventoryRoutes,
                       {
                         path: 'settings',
                         element: <SettingsLayout />,

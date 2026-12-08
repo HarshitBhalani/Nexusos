@@ -33,3 +33,25 @@ export function usePermission(key: string | undefined): boolean {
   const { data } = useMyPermissions();
   return key === undefined || hasPermission(data, key);
 }
+
+/** Whether a permission set grants `key` in one branch (all-branch members hold it everywhere). */
+export function hasPermissionIn(
+  permissions: MyPermissions | undefined,
+  key: string,
+  branchId: string,
+): boolean {
+  if (!hasPermission(permissions, key)) {
+    return false;
+  }
+  return (
+    permissions?.is_owner === true ||
+    permissions?.all_branches === true ||
+    (permissions?.branch_ids ?? []).includes(branchId)
+  );
+}
+
+/** `can(key, branchId)` for the active tenant. UI only: the server checks every request. */
+export function usePermissionIn(): (key: string, branchId: string) => boolean {
+  const { data } = useMyPermissions();
+  return (key, branchId) => hasPermissionIn(data, key, branchId);
+}
