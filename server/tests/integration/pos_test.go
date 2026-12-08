@@ -298,6 +298,25 @@ func TestPOSSessionsDiscountsReturns(t *testing.T) {
 		checkLedger(t, w.owner.Tenant.ID.String())
 		checkReceivables(t, w.owner.Tenant.ID.String())
 	})
+
+	t.Run("refund_rest_to refunds exactly what is due back", func(t *testing.T) {
+		sale := w.checkout(t, a, owner, merge(w.cart(w.b1, line(w.tea, "2")), "payments", []any{pay(w.cash, "236")}))
+		path := "/invoices/" + sale.ID + "/credit-notes"
+		a.do(t, "POST", path, map[string]any{"reason": "Both", "lines": []any{ret(0, "1", true)},
+			"refunds": []any{pay(w.cash, "1")}, "refund_rest_to": w.cash}, key(owner)).code(t, 422, "VALIDATION_FAILED")
+		var cn1, cn2 creditNoteDTO
+		a.do(t, "POST", path, map[string]any{"reason": "One back", "lines": []any{ret(0, "1", true)},
+			"refund_rest_to": w.cash}, key(owner)).must(t, 201).into(t, &cn1)
+		if cn1.Refunded != cn1.GrandTotal || cn1.KeptOnAccount != "0.00" || cn1.GrandTotal != "118.00" {
+			t.Fatalf("first %+v", cn1)
+		}
+		a.do(t, "POST", path, map[string]any{"reason": "Other back", "lines": []any{ret(0, "1", false)},
+			"refund_rest_to": w.upi, "refund_reference": "UTR42"}, key(owner)).must(t, 201).into(t, &cn2)
+		if cn2.Refunded != "118.00" {
+			t.Fatalf("second %+v", cn2)
+		}
+		checkLedger(t, w.owner.Tenant.ID.String())
+	})
 }
 
 func stockOf(t *testing.T, a *app, c call, branch, variant string) decimal.Decimal {

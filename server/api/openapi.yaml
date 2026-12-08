@@ -5264,6 +5264,11 @@ components:
               payment_mode_id: { type: string, format: uuid }
               amount: { type: string }
               reference: { type: string, maxLength: 100 }
+        refund_rest_to:
+          type: [string, 'null']
+          format: uuid
+          description: Refund everything due back (after settling the invoice) to this payment mode. Not with refunds.
+        refund_reference: { type: string, maxLength: 100, description: Reference for the refund_rest_to refund }
     CreditNote:
       type: object
       required: [id, number, invoice, branch, customer, pos_session_id, credit_date, reason, subtotal, cgst_total, sgst_total,

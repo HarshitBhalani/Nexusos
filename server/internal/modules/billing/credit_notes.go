@@ -31,6 +31,10 @@ type CreditNoteInput struct {
 	Reason  string         `json:"reason"`
 	Lines   []ReturnLineIn `json:"lines"`
 	Refunds []RefundIn     `json:"refunds"`
+	// RefundRestTo refunds everything due back (after settling the invoice)
+	// to one payment mode, so the till needn't work out the amount. Not with refunds.
+	RefundRestTo    *uuid.UUID `json:"refund_rest_to"`
+	RefundReference string     `json:"refund_reference"`
 }
 
 type ReturnLineIn struct {
@@ -260,6 +264,18 @@ func (s *Service) IssueCreditNote(ctx context.Context, invoiceID uuid.UUID, in C
 		}
 		refunds[i] = cleanPayment{modeID: r.PaymentModeID, amount: amt, reference: ref}
 	}
+	restRef := strings.TrimSpace(in.RefundReference)
+	if in.RefundRestTo != nil {
+		switch {
+		case len(in.Refunds) > 0:
+			f.Add("refund_rest_to", "Use either refunds or refund_rest_to, not both.")
+		case *in.RefundRestTo == uuid.Nil:
+			f.Add("refund_rest_to", "Choose a payment mode.")
+		}
+		if len([]rune(restRef)) > 100 {
+			f.Add("refund_reference", "Use at most 100 characters.")
+		}
+	}
 	if err := f.Err(); err != nil {
 		return CreditNote{}, err
 	}
@@ -430,6 +446,9 @@ func (s *Service) IssueCreditNote(ctx context.Context, invoiceID uuid.UUID, in C
 			applied = decimal.Zero
 		}
 		rest := grand.Sub(applied)
+		if in.RefundRestTo != nil && rest.IsPositive() {
+			refunds = []cleanPayment{{modeID: *in.RefundRestTo, amount: rest, reference: restRef}}
+		}
 		refunded := decimal.Zero
 		for _, r := range refunds {
 			refunded = refunded.Add(r.amount)
