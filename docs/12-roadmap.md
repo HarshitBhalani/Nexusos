@@ -156,6 +156,14 @@ Exit: documents 00–14 approved; open decisions closed.
     - **Tests:** `TestPOSSessionsDiscountsReturns` covers sessions, discounts and overrides, my sales, walk-in and customer returns, cash refunds without a session, the counter board, and session close with reconciliation. Six parallel returns of one line that has room for three give exactly three credit notes. A unit test covers the proportional share.
     - **Not yet:** receipt printing and offline selling are web work (5D–5F); bill-level discounts and discount caps per role are not built.
 
+  - ✅ **5D Inventory screens (web):** Inventory menu in all three workspaces, shown to holders of `inventory.stock.view`.
+    - **Stock:** per branch (defaults to your first branch, kept in the URL), with search, category, low-stock and in-stock filters. Quantities show in the item's unit and never round; below-zero and low-stock items are tagged. Holders of `inventory.reorder.manage` set or clear a reorder level inline. Each item links to its movements and opens its stock in every branch you can see.
+    - **Movements:** the stock ledger per branch, filtered by item, movement type and dates, each linked to its document.
+    - **Stock documents:** a list with type, status and branch filters, and a "New document" menu that explains each type. The draft form covers every type: two branches for transfers and requests, in/out per line for adjustments and production, a reason where posting needs one, and quantities checked against the unit's decimals. Server field errors land on the right line.
+    - **Actions** follow the document's state and the permission in the right branch: post, dispatch, send a request, receive, send stock for a request (opens the transfer draft), decline with a reason, withdraw, and delete a draft. Each asks for confirmation in plain words. A below-zero warning lists the short items and offers "Post anyway"; refused postings list what is missing; existing opening stock names the SKUs.
+    - **Backend:** `GET /me/branches` (any member; `?all=true` adds every active branch with `accessible: false` so a branch-limited manager can name a transfer's destination). Test `TestMyBranches` covers scoping and tenant isolation.
+    - **Tests:** unit tests for actions per state and quantity checks; page tests for the stock list and reorder level, creating a damage draft, the below-zero confirmation, branch-scoped request buttons, and answering a request.
+
 ## Phase 6 — Bulk Orders & Fulfilment
 - Order types with stock-deduction points (C2), order create/edit, state machine, reservations, board + list dashboard, filters, late flags, bulk actions, export.
 - Quotations + conversion.

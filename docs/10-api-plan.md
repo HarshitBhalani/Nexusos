@@ -23,7 +23,7 @@ State changes are explicit action endpoints, not generic PATCH of `status`:
 `POST /auth/register` · `POST /auth/register/verify` · `POST /auth/register/resend` · `POST /auth/login` · `POST /auth/refresh` · `POST /auth/logout` · `POST /auth/password/forgot` · `POST /auth/password/reset` · `POST /auth/switch-tenant` · `POST /invitations/preview` · `POST /invitations/accept` · `POST /invitations/join` (token in the body, never the URL)
 
 **Me**
-`GET /me` (user + memberships) · `GET /me/permissions` · `GET|PUT /me/preferences` · `GET|PUT /me/menu/{workspace}` · `DELETE /me/menu/{workspace}` (reset) · `GET|PUT /me/tables/{table_key}` · `GET /me/sessions` · `DELETE /me/sessions/{id}` · `PUT /me/password` · `GET /me/tours` · `PUT /me/tours/{tour_key}`
+`GET /me` (user + memberships) · `GET /me/permissions` · `GET /me/branches` (branches you can work in; `?all=true` lists every active branch with an `accessible` flag, for naming a transfer destination; added in 5D) · `GET|PUT /me/preferences` · `GET|PUT /me/menu/{workspace}` · `DELETE /me/menu/{workspace}` (reset) · `GET|PUT /me/tables/{table_key}` · `GET /me/sessions` · `DELETE /me/sessions/{id}` · `PUT /me/password` · `GET /me/tours` · `PUT /me/tours/{tour_key}`
 
 **Onboarding**
 `GET /onboarding` · `PUT /onboarding/steps/{key}/draft` · `POST /onboarding/steps/{key}/complete` · `POST /onboarding/steps/{key}/skip` · `POST /onboarding/complete` · `GET /onboarding/checklist`
