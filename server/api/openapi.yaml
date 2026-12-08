@@ -364,6 +364,40 @@ paths:
               schema: { $ref: '#/components/schemas/MyPermissionsEnvelope' }
         '401': { $ref: '#/components/responses/Error' }
         '403': { $ref: '#/components/responses/Error' }
+  /api/v1/me/branches:
+    get:
+      tags: [me]
+      operationId: getMyBranches
+      summary: Active branches you may work in, default first
+      description: |
+        Every member can call this (no org.branch.view needed), to choose a branch for the till or stock.
+        With `all=true` it lists every active branch, marking the ones you can't work in as not accessible
+        (to name a transfer's destination).
+      parameters:
+        - { name: all, in: query, schema: { type: boolean, default: false } }
+      responses:
+        '200':
+          description: Branches
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [success, data]
+                properties:
+                  success: { type: boolean, const: true }
+                  data:
+                    type: array
+                    items:
+                      type: object
+                      required: [id, name, code, is_default, accessible]
+                      properties:
+                        id: { type: string, format: uuid }
+                        name: { type: string }
+                        code: { type: string }
+                        is_default: { type: boolean }
+                        accessible: { type: boolean }
+        '401': { $ref: '#/components/responses/Error' }
+        '403': { $ref: '#/components/responses/Error' }
   /api/v1/me/preferences:
     get:
       tags: [me]

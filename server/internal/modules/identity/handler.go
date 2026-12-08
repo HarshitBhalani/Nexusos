@@ -62,6 +62,7 @@ func (h *Handler) Routes(r chi.Router, g Guards) {
 		r.Use(g.Authenticate)
 		r.Get("/", h.me)
 		r.With(g.RequireTenant).Get("/permissions", h.permissions)
+		r.With(g.RequireTenant).Get("/branches", h.myBranches)
 		r.Get("/preferences", h.preferences)
 		r.Put("/preferences", h.updatePreferences)
 		r.With(g.RequireTenant).Get("/tables/{key}", h.tablePreferences)
@@ -309,6 +310,17 @@ func (h *Handler) permissions(w http.ResponseWriter, r *http.Request) {
 	}
 	out.EnabledModules = modules
 	respond.JSON(w, http.StatusOK, out)
+}
+
+func (h *Handler) myBranches(w http.ResponseWriter, r *http.Request) {
+	a, _ := access.From(r.Context())
+	list, err := h.svc.MyBranches(r.Context(), a.Perms.AllBranches(), a.Perms.BranchIDs(),
+		r.URL.Query().Get("all") == "true")
+	if err != nil {
+		h.fail(w, r, err)
+		return
+	}
+	respond.JSON(w, http.StatusOK, list)
 }
 
 func (h *Handler) preferences(w http.ResponseWriter, r *http.Request) {

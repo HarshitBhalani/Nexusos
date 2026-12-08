@@ -173,3 +173,41 @@ func (s *Service) EnabledModules(ctx context.Context) ([]string, error) {
 	}
 	return out, err
 }
+
+// MyBranch is a branch the caller may work in.
+type MyBranch struct {
+	ID        string `json:"id"`
+	Name      string `json:"name"`
+	Code      string `json:"code"`
+	IsDefault bool   `json:"is_default"`
+	// Accessible is false for branches listed only as a counterpart (a
+	// transfer's destination), where the caller can't work.
+	Accessible bool `json:"accessible"`
+}
+
+// MyBranches lists the active branches the caller may work in (all of them,
+// or the membership's branch list), default first. Every member needs it to
+// pick a branch, not only holders of org.branch.view. With everyBranch it
+// lists every active branch of the tenant (names only), marking which are
+// accessible, so a transfer can name its destination.
+func (s *Service) MyBranches(ctx context.Context, all bool, ids []string, everyBranch bool) ([]MyBranch, error) {
+	out := []MyBranch{}
+	err := s.tx.WithTenantTx(ctx, func(tx pgx.Tx) error {
+		rows, err := tx.Query(ctx, `SELECT id::text, name, code, is_default, ($1 OR id::text = ANY($2)) FROM branches
+			WHERE archived_at IS NULL AND ($3 OR $1 OR id::text = ANY($2))
+			ORDER BY is_default DESC, name`, all, ids, everyBranch)
+		if err != nil {
+			return err
+		}
+		out, err = pgx.CollectRows(rows, func(r pgx.CollectableRow) (MyBranch, error) {
+			var b MyBranch
+			err := r.Scan(&b.ID, &b.Name, &b.Code, &b.IsDefault, &b.Accessible)
+			return b, err
+		})
+		return err
+	})
+	if out == nil {
+		out = []MyBranch{}
+	}
+	return out, err
+}
