@@ -20,10 +20,10 @@ State changes are explicit action endpoints, not generic PATCH of `status`:
 ## Endpoint catalogue (V1)
 
 **Auth (public / session)**
-`POST /auth/register` · `POST /auth/register/verify` · `POST /auth/register/resend` · `POST /auth/login` · `POST /auth/refresh` · `POST /auth/logout` · `POST /auth/password/forgot` · `POST /auth/password/reset` · `POST /auth/switch-tenant` · `GET /invitations/{token}` · `POST /invitations/{token}/accept`
+`POST /auth/register` · `POST /auth/register/verify` · `POST /auth/register/resend` · `POST /auth/login` · `POST /auth/refresh` · `POST /auth/logout` · `POST /auth/password/forgot` · `POST /auth/password/reset` · `POST /auth/switch-tenant` · `POST /invitations/preview` · `POST /invitations/accept` · `POST /invitations/join` (token in the body, never the URL)
 
 **Me**
-`GET /me` (user + memberships) · `GET /me/permissions` · `GET|PUT /me/preferences` · `GET|PUT /me/menu/{workspace}` · `DELETE /me/menu/{workspace}` (reset) · `GET|PUT /me/tables/{table_key}` · `GET /me/sessions` · `DELETE /me/sessions/{id}` · `PUT /me/password` · `GET|PUT /me/tours/{key}`
+`GET /me` (user + memberships) · `GET /me/permissions` · `GET|PUT /me/preferences` · `GET|PUT /me/menu/{workspace}` · `DELETE /me/menu/{workspace}` (reset) · `GET|PUT /me/tables/{table_key}` · `GET /me/sessions` · `DELETE /me/sessions/{id}` · `PUT /me/password` · `GET /me/tours` · `PUT /me/tours/{tour_key}`
 
 **Onboarding**
 `GET /onboarding` · `PUT /onboarding/steps/{key}/draft` · `POST /onboarding/steps/{key}/complete` · `POST /onboarding/steps/{key}/skip` · `POST /onboarding/complete` · `GET /onboarding/checklist`
@@ -32,7 +32,7 @@ State changes are explicit action endpoints, not generic PATCH of `status`:
 `GET|PUT /tenant` · `GET|PUT /tenant/settings` · `CRUD /business-entities` · `CRUD /branches` · `POST /branches/{id}/archive`
 
 **Team & roles**
-`GET /team/members` · `PATCH /team/members/{id}` · `POST /team/members/{id}/suspend|activate|remove` · `POST /team/members/direct` · `CRUD /team/invitations` · `POST /team/invitations/{id}/resend|revoke` · `CRUD /roles` · `GET /permissions/catalogue`
+`GET /team/members` · `PATCH /team/members/{id}` · `POST /team/members/{id}/suspend|activate|remove` · `POST /team/members/direct` (deferred) · `CRUD /team/invitations` · `POST /team/invitations/{id}/resend|revoke` · `CRUD /roles` · `GET /permissions/catalogue`
 
 **Master data**
 `CRUD /categories|brands|units|tax-classes` · `CRUD /products` (+ `/products/{id}/variants`) · `POST /products/{id}/archive` · `GET /products/lookup?barcode=` · `CRUD /customers` (list filters: `type`, `group_id`, `price_group_id`, `approval_status`, `gst_registration`, `status`) · `POST /customers/{id}/approve|reject|archive` · `GET /customers/{id}/ledger|orders|invoices|payments` · `CRUD /customer-groups` · `CRUD /price-lists|price-groups` · `PUT /customers/{id}/prices` · `POST /pricing/resolve` (batch: customer, branch, variants → prices + source) · `POST /pricing/bulk-update`
@@ -41,7 +41,7 @@ State changes are explicit action endpoints, not generic PATCH of `status`:
 `GET /imports/templates/{kind}?format=csv|xlsx` · `GET|POST /imports` · `GET /imports/{id}` · `GET /imports/{id}/rows?status=error` · `POST /imports/{id}/commit {mode: skip_duplicates|update_existing}` · `GET|POST /exports` · `GET /exports/{id}` (download link when completed) · `POST /files/upload-url` · `PUT /files/content/{token}` (signed, no bearer) · `POST /files/{id}/confirm` · `GET /files/{id}/download-url` · `GET /files/content/{token}` (signed) · `GET|POST /products/{id}/images` · `PUT /products/{id}/images/order` · `DELETE /products/{id}/images/{imageId}`. Import and export jobs are private to the user who started them; kinds: `products`, `customers`, `price_list_items`.
 
 **Inventory**
-`GET /stock/balances` · `GET /stock/movements` · `CRUD /stock/documents` (adjustment, transfer, request, damage, production) · `POST /stock/documents/{id}/post|approve|cancel` · `GET /stock/low`
+`GET /inventory/stock?branch_id` (`low_stock=true` for low stock) · `GET /inventory/variants/{id}/stock` · `GET /inventory/movements?branch_id` · `PUT /inventory/reorder-levels` · `GET|POST /stock-documents` · `GET|PATCH|DELETE /stock-documents/{id}` (opening, adjustment, damage, production, transfer, request) · `POST /stock-documents/{id}/post|dispatch|receive|submit|cancel|fulfil|reject` (as built in 5A)
 
 **Retail**
 `POST /pos/sessions/open` · `POST /pos/sessions/{id}/close` · `POST /retail/sales` (checkout, idempotent) · `GET /retail/sales` · `POST /retail/sales/{id}/void` · `POST /retail/sales/{id}/refund` · `GET /retail/counter-board` · `POST /orders/{id}/fulfilment/{preparing|ready|handed_over}`
@@ -56,6 +56,10 @@ State changes are explicit action endpoints, not generic PATCH of `status`:
 `POST /dispatches` (one or more order lines with quantities, same customer; creates + finalises the invoice atomically, R10; Idempotency-Key) · `GET /dispatches` · `GET /dispatches/{id}` · `CRUD /drivers` · `CRUD /delivery-runs` · `POST /delivery-runs/{id}/stops` · `GET /deliveries/mine` · `POST /delivery-stops/{id}/out|delivered|failed` (+ proof file ids, COD collected, returns) · `GET /delivery-runs/{id}/sheet`
 
 **Billing**
+**As built (5B):** `GET /payment-modes` (any member) · `POST /payment-modes` · `PATCH /payment-modes/{id}` · `POST /pos/quote` · `POST /pos/checkout` (idempotent; retail invoices are created here, finalised) · `GET /invoices` · `GET /invoices/{id}` · `GET /payments` · `GET /payments/{id}` · `POST /payments` (receipt with allocations; idempotent) · `GET /customers/{id}/account` · `GET /customers/{id}/ledger`. New codes: `PAYMENT_INCOMPLETE`, `PAYMENT_EXCEEDS_TOTAL`, `CUSTOMER_NOT_APPROVED`, `OPENING_BALANCE_LOCKED`, `RANGE_TOO_LARGE`.
+
+**As built (5C):** `POST /pos/sessions` · `GET /pos/sessions` · `GET /pos/sessions/current?branch_id` · `GET /pos/sessions/{id}` · `POST /pos/sessions/{id}/close` · `GET /pos/counter-board?branch_id` · `POST /invoices/{id}/counter-status` · `POST /invoices/{id}/credit-notes` (idempotent) · `GET /credit-notes` · `GET /credit-notes/{id}` · `GET /invoices?created_by=me&pos_session_id=`. Sale lines take `unit_price` (override), `discount_amount` or `discount_percent`; checkout takes `send_to_counter`. New codes: `POS_SESSION_REQUIRED`, `POS_SESSION_ALREADY_OPEN`, `REFUND_REQUIRED`, `REFUND_EXCEEDS_CREDIT`.
+
 `CRUD /invoices` (draft) · `POST /invoices/early` (order lines + quantities, before the issuance point; reason required) · invoices at the issuance point are created by dispatch/handover/checkout, not by a separate endpoint · `POST /invoices/{id}/finalise|discard|cancel` · `POST /invoice-cancellations/{id}/approve|reject|review` · `GET /invoices/{id}/pdf` · `CRUD /credit-notes` · `POST /credit-notes/{id}/finalise` · `CRUD /payment-modes` · `CRUD /payments` · `POST /payments/{id}/allocate` · `POST /payments/{id}/cancel` · `POST /refunds` · `POST /payments/reconcile`
 
 **Finance**

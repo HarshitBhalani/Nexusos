@@ -57,7 +57,7 @@ erDiagram
 |---|---|---|
 | `onboarding_progress` | T | 1:1 tenant. status (`not_started`,`in_progress`,`action_required`,`completed`), current_step, completed_at |
 | `onboarding_steps` | T | step_key, status (`pending`,`completed`,`skipped`), required BOOL, data JSONB (draft values), completed_at, updated_by. UNIQUE(tenant_id, step_key) |
-| `user_tours` | T | user_id, tour_key, status (`not_started`,`in_progress`,`completed`,`dismissed`), last_step |
+| `user_tours` | T | user_id, tour_key, status (`completed`,`dismissed`), updated_at; PK(tenant_id, user_id, tour_key). As built: only the outcome is stored; a tour not listed hasn't been seen |
 | `user_preferences` | T + global row (tenant_id NULL) | user_id, theme, language, date_format, notification prefs JSONB |
 | `menu_preferences` | T | user_id, workspace, items JSONB (ordered keys + hidden flags) |
 | `table_preferences` | T | PK (tenant_id, user_id, table_key). columns JSONB array of `{key, visible, width}` in display order (empty = table defaults); saved_views JSONB array of `{id, name, query}` (≤ 20, names unique per table, case-insensitive). RLS like other tenant tables |
@@ -113,6 +113,15 @@ erDiagram
 | `stock_document_lines` | document_id, variant_id, qty, direction (`in`/`out`, used by production for produced vs consumed lines) |
 
 Invariants (tested): `stock_balances.on_hand = SUM(stock_movements.qty)` and `stock_balances.reserved = SUM(active stock_reservations.qty)` per branch+variant.
+
+**As built (Phase 5A):**
+- `stock_balances` also holds `reorder_level` (NULL = no low-stock alert).
+- `stock_movements` carries `balance_after`, and the app role has only SELECT/INSERT on it.
+- `stock_documents` types are `opening`, `adjustment`, `damage`, `production`, `transfer` and `request`, with statuses `draft`, `posted`, `in_transit`, `received`, `submitted`, `fulfilled`, `rejected` and `cancelled`. Each document has `business_entity_id` (its numbering entity, from the branch); `number` is UNIQUE per (tenant, entity) and set when the document leaves draft. It also has `request_id` (the transfer fulfilling a request), `decision_note`, and `received_*` / `decided_*` columns.
+- A trigger blocks deleting non-draft documents.
+- `stock_document_lines` have `position` and `note`.
+- `tenant_settings.negative_stock_policy` and `branches.negative_stock_policy` (override).
+- `stock_reservations` arrives in Phase 6 with orders.
 
 ## 5. Sales: retail, orders, quotations, transfers, delivery
 
@@ -180,6 +189,26 @@ erDiagram
 | `fy_closings` | fy_id, status, started_by, completed_at, summary JSONB |
 
 Customer outstanding = `SUM(debit − credit)` from `ledger_entries` (cached in a `customer_balances` table updated in the same tx). Group balance = sum over outlets (A6) — no duplicate entries.
+
+**As built (Phase 5B):**
+- **Opening balance:** stays on `customers.opening_balance`; outstanding = opening balance + Σ ledger. It can't change once the customer has ledger entries.
+- **`invoices`:** carries `channel`, the bill-to snapshot (`customer_name`, `customer_phone`, `customer_gstin`), `supplier_regime`, `inter_state`, `tax_rule_rows[]`, `tax_validation_status`, `declaration`, `pricing_tax_mode`, the CGST/SGST/IGST/cess totals, `amount_paid` and `payment_status` (both checked by constraints). `number` is UNIQUE per (tenant, entity); the prefix carries the kind and financial year. `order_id`, early-invoice, discard and cancellation columns arrive with Phases 6/7.
+- **`invoice_items`:** tax amounts are columns (`cgst`, `sgst`, `igst`, `cess`), not JSONB, plus an item snapshot (`sku`, `name`, `hsn_code`, `unit_code`).
+- **`payments`:** `source` is `pos_sale` (counter tender, no number, fully allocated to its invoice) or `receipt` (numbered, customer required). `tendered` records the cash handed over.
+- **`payment_allocations`:** links payments to invoices only; credit notes come in Phase 7.
+- **`ledger_entries`:** has `branch_id` and `doc_number`; `doc_type` is `invoice` or `payment` for now. No `fy_id`: the FY is derived from `entry_date`.
+- **`tenant_settings`:** gains `pricing_tax_mode` and `round_off_step`.
+- **`seed_payment_modes(tenant)`:** called at registration.
+
+**As built (Phase 5C):**
+- **`pos_sessions`:** branch, `opened_by`, `opening_float`, `status` (`open`, `closed`), `closed_by`/`closed_at`, `expected_cash`, `counted_cash`, `cash_difference` (CHECK = counted − expected), `closing_note`, version. One open session per cashier per branch (partial unique index). Sales lock their session FOR SHARE and closing locks it FOR UPDATE, so a close waits for sales in flight.
+- **`invoices`** gains `pos_session_id`, `discount_total`, `amount_credited` and `counter_status` (`preparing`, `ready`, `handed_over`). CHECK amount_paid + amount_credited ≤ grand_total; `payment_status` is computed on both.
+- **`invoice_items`** gains `discount`, `price_overridden` and `returned_qty` (CHECK ≤ qty). The app role may update only `returned_qty`.
+- **`payments`** gains `pos_session_id`.
+- **`credit_notes`:** number (`CN…`, per entity), entity, branch, invoice, customer, session, `credit_date`, reason, the tax totals, round-off and `grand_total`, split into `applied_to_invoice`, `refunded` and `kept_on_account` (CHECK they add up). Issued only; no update or delete for the app role.
+- **`credit_note_items`:** the returned `invoice_item_id`, qty, `restock` and the reversed tax columns.
+- **`refunds`:** credit note, branch, session, payment mode, amount, reference. Insert only.
+- **`ledger_entries.doc_type`** adds `credit_note` (credit) and `refund` (debit). `payment_allocations` still links payments only; a credit note settles its own invoice through `amount_credited`.
 
 ## 7. Platform services
 

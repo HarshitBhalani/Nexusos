@@ -35,13 +35,19 @@ APP_ENV=local LOG_FORMAT=text \
 DATABASE_URL="postgres://nexus_api:nexus_api_local@localhost:5432/nexusos?sslmode=disable" \
 REDIS_URL="redis://localhost:6379/0" \
 CORS_ALLOWED_ORIGINS="http://localhost:5173" \
+STORAGE_SIGNING_KEY="bmV4dXNvcy1sb2NhbC1kZXYtb25seS1zaWduaW5nLWtleSE=" \
 go run ./cmd/api
 
-# 4. Worker (second terminal, in server/): sends email. With MAIL_DRIVER=log
-#    the emails, including verification and reset codes, are printed here.
+# 4. Worker (second terminal, in server/): sends email and runs imports/exports.
+#    With MAIL_DRIVER=log the emails, including verification codes and
+#    invitation links, are printed here instead of being sent.
+#    TENANT_DATABASE_URL is the tenant (nexus_app) login used for import and
+#    export jobs; locally that is nexus_api.
 APP_ENV=local LOG_FORMAT=text MAIL_DRIVER=log \
 DATABASE_URL="postgres://nexus_worker:nexus_worker_local@localhost:5432/nexusos?sslmode=disable" \
+TENANT_DATABASE_URL="postgres://nexus_api:nexus_api_local@localhost:5432/nexusos?sslmode=disable" \
 REDIS_URL="redis://localhost:6379/0" \
+STORAGE_SIGNING_KEY="bmV4dXNvcy1sb2NhbC1kZXYtb25seS1zaWduaW5nLWtleSE=" \
 go run ./cmd/worker
 #    Optional: the scheduler (hourly auth cleanup, daily audit partitions) runs
 #    with the same variables: go run ./cmd/scheduler
@@ -99,6 +105,10 @@ API, worker and scheduler read the same variables.
 |---|---|---|
 | `DATABASE_URL` | yes | API: `nexus_api` role; worker/scheduler: `nexus_worker` role |
 | `REDIS_URL` | yes | |
+| `TENANT_DATABASE_URL` | worker | tenant (`nexus_app`) login for import/export jobs; locally `nexus_api` |
+| `APP_BASE_URL` | staging/production | `http://localhost:5173`. Web origin used in emailed links (invitations); https outside local |
+| `STORAGE_SIGNING_KEY` | staging/production | base64 of at least 32 bytes; signs file upload/download links |
+| `STORAGE_DRIVER` / `STORAGE_DIR` | | `local` / `var/files` |
 | `APP_ENV` | | `local` (`local`, `test`, `staging`, `production`) |
 | `HTTP_ADDR` | | `:8080` |
 | `CORS_ALLOWED_ORIGINS` | | none (comma-separated; https required in staging/production) |

@@ -47,12 +47,24 @@ tags:
     description: The active tenant, its business entities and branches
   - name: access
     description: Roles and the permission catalogue
+  - name: onboarding
+    description: The guided setup wizard and the post-launch checklist
+  - name: team
+    description: Members, invitations and custom roles
   - name: catalogue
     description: Categories, brands, units, tax classes, products and variants
   - name: customers
     description: Customers, groups (billing accounts), contacts, addresses and approval
   - name: pricing
     description: Price groups, price lists, customer prices and price resolution (R4)
+  - name: inventory
+    description: Stock levels, the movement ledger, stock documents and reorder levels
+  - name: billing
+    description: Payment modes, invoices and payments
+  - name: pos
+    description: Point of sale — quoting and completing retail sales
+  - name: receivables
+    description: Customer balances, credit and statements (AR sub-ledger)
   - name: tax
     description: GST rule sets and tax evaluation (R6–R8)
   - name: files
@@ -420,6 +432,49 @@ paths:
               schema: { $ref: '#/components/schemas/TablePreferencesEnvelope' }
         '404': { $ref: '#/components/responses/Error' }
         '422': { $ref: '#/components/responses/Error' }
+  /api/v1/me/tours:
+    get:
+      tags: [me]
+      operationId: listMyTours
+      summary: Guided tours the caller has finished or dismissed
+      description: >-
+        Per user and per tenant. A tour not listed has never been finished or dismissed,
+        so the web app may offer it.
+      responses:
+        '200':
+          description: Tour outcomes, by key
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/TourStateListEnvelope' }
+  /api/v1/me/tours/{tour_key}:
+    parameters:
+      - name: tour_key
+        in: path
+        required: true
+        description: Tour identifier chosen by the web app, e.g. `welcome`.
+        schema: { type: string, pattern: '^[a-z][a-z0-9_]{0,39}$' }
+    put:
+      tags: [me]
+      operationId: saveMyTour
+      summary: Record how the caller left a tour
+      description: Finishing a tour that was dismissed earlier overwrites the outcome.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [status]
+              properties:
+                status: { $ref: '#/components/schemas/TourStatus' }
+      responses:
+        '200':
+          description: Saved outcome
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/TourStateEnvelope' }
+        '404': { $ref: '#/components/responses/Error' }
+        '422': { $ref: '#/components/responses/Error' }
   /api/v1/me/sessions:
     get:
       tags: [me]
@@ -476,6 +531,28 @@ paths:
             application/json:
               schema: { $ref: '#/components/schemas/TenantEnvelope' }
         '403': { $ref: '#/components/responses/Error' }
+    patch:
+      tags: [tenant]
+      operationId: updateTenant
+      summary: Update the business profile and settings (partial)
+      description: |
+        Requires `tenant.settings.manage`. `version` is required; a stale
+        version returns `409 VERSION_CONFLICT`. `state` and `city` accept
+        null to clear. Audited as `tenant.updated`.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/TenantPatch' }
+      responses:
+        '200':
+          description: Updated tenant
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/TenantEnvelope' }
+        '403': { $ref: '#/components/responses/Error' }
+        '409': { $ref: '#/components/responses/Error' }
+        '422': { $ref: '#/components/responses/Error' }
   /api/v1/business-entities:
     get:
       tags: [tenant]
@@ -594,6 +671,34 @@ paths:
           content:
             application/json:
               schema: { $ref: '#/components/schemas/RoleListEnvelope' }
+    post:
+      tags: [access]
+      operationId: createRole
+      summary: Create a custom role
+      description: |
+        Requires `team.role.manage`. You can only include permissions you hold
+        (`403 PERMISSION_ESCALATION`). `409 ROLE_NAME_TAKEN`. The key is
+        derived from the name.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [name, permissions]
+              properties:
+                name: { type: string, minLength: 2, maxLength: 60 }
+                description: { type: string, maxLength: 300 }
+                permissions: { type: array, items: { type: string }, minItems: 1 }
+      responses:
+        '201':
+          description: Role
+      content:
+        application/json:
+          schema: { $ref: '#/components/schemas/RoleEnvelope' }
+        '403': { $ref: '#/components/responses/Error' }
+        '409': { $ref: '#/components/responses/Error' }
+        '422': { $ref: '#/components/responses/Error' }
   /api/v1/permissions/catalogue:
     get:
       tags: [access]
@@ -606,6 +711,431 @@ paths:
           content:
             application/json:
               schema: { $ref: '#/components/schemas/PermissionCatalogueEnvelope' }
+
+  # ─────────────────────────────── Onboarding ───────────────────────────────
+  /api/v1/onboarding:
+    get:
+      tags: [onboarding]
+      operationId: getOnboarding
+      summary: Wizard state
+      description: |
+        Requires `tenant.settings.manage` (as do all onboarding endpoints).
+        `action_required` steps were completed but their records are no
+        longer valid (computed on every read).
+      responses:
+        '200':
+          description: State
+      content:
+        application/json:
+          schema: { $ref: '#/components/schemas/OnboardingStateEnvelope' }
+        '403': { $ref: '#/components/responses/Error' }
+  /api/v1/onboarding/steps/{key}/draft:
+    put:
+      tags: [onboarding]
+      operationId: saveOnboardingDraft
+      summary: Autosave a step's unsaved form values
+      description: '`data` must be a JSON object of at most 32 KB (`422` otherwise).'
+      parameters: [{ $ref: '#/components/parameters/StepKey' }]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [data]
+              properties:
+                data: { type: object }
+      responses:
+        '200':
+          description: The step
+      content:
+        application/json:
+          schema: { $ref: '#/components/schemas/OnboardingStepEnvelope' }
+        '404': { $ref: '#/components/responses/Error' }
+        '422': { $ref: '#/components/responses/Error' }
+  /api/v1/onboarding/steps/{key}/complete:
+    post:
+      tags: [onboarding]
+      operationId: completeOnboardingStep
+      summary: Mark a step done after checking its records exist
+      description: '`409 STEP_INCOMPLETE` when the records the step needs are missing. Clears the draft.'
+      parameters: [{ $ref: '#/components/parameters/StepKey' }]
+      responses:
+        '200':
+          description: State
+      content:
+        application/json:
+          schema: { $ref: '#/components/schemas/OnboardingStateEnvelope' }
+        '404': { $ref: '#/components/responses/Error' }
+        '409': { $ref: '#/components/responses/Error' }
+  /api/v1/onboarding/steps/{key}/skip:
+    post:
+      tags: [onboarding]
+      operationId: skipOnboardingStep
+      summary: Skip an optional step
+      description: '`409 STEP_REQUIRED` for required steps.'
+      parameters: [{ $ref: '#/components/parameters/StepKey' }]
+      responses:
+        '200':
+          description: State
+      content:
+        application/json:
+          schema: { $ref: '#/components/schemas/OnboardingStateEnvelope' }
+        '404': { $ref: '#/components/responses/Error' }
+        '409': { $ref: '#/components/responses/Error' }
+  /api/v1/onboarding/complete:
+    post:
+      tags: [onboarding]
+      operationId: launchTenant
+      summary: Finish setup and make the business active
+      description: |
+        `409 ONBOARDING_INCOMPLETE` (with `details.steps`) while a required
+        step is not done. Idempotent once launched. Audited as `tenant.launched`.
+      responses:
+        '200':
+          description: State
+      content:
+        application/json:
+          schema: { $ref: '#/components/schemas/OnboardingStateEnvelope' }
+        '409': { $ref: '#/components/responses/Error' }
+  /api/v1/onboarding/checklist:
+    get:
+      tags: [onboarding]
+      operationId: getOnboardingChecklist
+      summary: What is still worth setting up, from real data
+      responses:
+        '200':
+          description: Checklist
+      content:
+        application/json:
+          schema: { $ref: '#/components/schemas/OnboardingChecklistEnvelope' }
+  /api/v1/onboarding/checklist/dismiss:
+    post:
+      tags: [onboarding]
+      operationId: dismissOnboardingChecklist
+      summary: Hide the checklist
+      responses:
+        '204': { description: Dismissed }
+
+  # ─────────────────────────────── Team ───────────────────────────────
+  /api/v1/team/members:
+    get:
+      tags: [team]
+      operationId: listMembers
+      summary: Members of the active tenant
+      description: 'Requires `team.member.view`. Without `status`, lists active and suspended members.'
+      parameters:
+        - name: status
+          in: query
+          schema: { type: string, enum: [active, suspended, removed] }
+      responses:
+        '200':
+          description: Members
+      content:
+        application/json:
+          schema: { $ref: '#/components/schemas/MemberListEnvelope' }
+        '403': { $ref: '#/components/responses/Error' }
+        '422': { $ref: '#/components/responses/Error' }
+  /api/v1/team/members/{id}:
+    get:
+      tags: [team]
+      operationId: getMember
+      summary: A member
+      description: 'Requires `team.member.view`. `id` is the membership ID.'
+      parameters: [{ $ref: '#/components/parameters/Id' }]
+      responses:
+        '200':
+          description: Member
+      content:
+        application/json:
+          schema: { $ref: '#/components/schemas/MemberEnvelope' }
+        '404': { $ref: '#/components/responses/Error' }
+    patch:
+      tags: [team]
+      operationId: updateMemberAccess
+      summary: Replace a member's roles and branches
+      description: |
+        Requires `team.member.manage`. Rules (all `403` unless noted):
+        `PERMISSION_ESCALATION` (granting keys you lack; `details.missing`),
+        `BRANCH_SCOPE`, `OWNER_ONLY` (owner role or an owner member),
+        `MEMBER_OUTRANKS_YOU`; `409 CANNOT_CHANGE_OWN_ACCESS`,
+        `409 ACCOUNT_OWNER`, `409 LAST_OWNER`, `409 MEMBER_REMOVED`,
+        `409 VERSION_CONFLICT`. Bumps the member's `perms_version`, so
+        their access tokens become `TOKEN_STALE`.
+      parameters: [{ $ref: '#/components/parameters/Id' }]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              allOf:
+                - $ref: '#/components/schemas/AccessInput'
+                - type: object
+                  required: [version]
+                  properties:
+                    version: { type: integer }
+      responses:
+        '200':
+          description: Updated member
+      content:
+        application/json:
+          schema: { $ref: '#/components/schemas/MemberEnvelope' }
+        '403': { $ref: '#/components/responses/Error' }
+        '404': { $ref: '#/components/responses/Error' }
+        '409': { $ref: '#/components/responses/Error' }
+        '422': { $ref: '#/components/responses/Error' }
+  /api/v1/team/members/{id}/suspend:
+    post:
+      tags: [team]
+      operationId: suspendMember
+      summary: Suspend an active member
+      description: 'Requires `team.member.manage`. Same guards as updating access; `409 INVALID_STATUS` unless active.'
+      parameters: [{ $ref: '#/components/parameters/Id' }]
+      responses:
+        '200':
+          description: Member
+      content:
+        application/json:
+          schema: { $ref: '#/components/schemas/MemberEnvelope' }
+        '403': { $ref: '#/components/responses/Error' }
+        '404': { $ref: '#/components/responses/Error' }
+        '409': { $ref: '#/components/responses/Error' }
+  /api/v1/team/members/{id}/activate:
+    post:
+      tags: [team]
+      operationId: activateMember
+      summary: Reactivate a suspended member
+      description: 'Requires `team.member.manage`.'
+      parameters: [{ $ref: '#/components/parameters/Id' }]
+      responses:
+        '200':
+          description: Member
+      content:
+        application/json:
+          schema: { $ref: '#/components/schemas/MemberEnvelope' }
+        '403': { $ref: '#/components/responses/Error' }
+        '404': { $ref: '#/components/responses/Error' }
+        '409': { $ref: '#/components/responses/Error' }
+  /api/v1/team/members/{id}/remove:
+    post:
+      tags: [team]
+      operationId: removeMember
+      summary: Remove a member
+      description: 'Requires `team.member.manage`. Drops their roles and branches; inviting them again restores the same membership with fresh access.'
+      parameters: [{ $ref: '#/components/parameters/Id' }]
+      responses:
+        '204': { description: Removed }
+        '403': { $ref: '#/components/responses/Error' }
+        '404': { $ref: '#/components/responses/Error' }
+        '409': { $ref: '#/components/responses/Error' }
+  /api/v1/team/invitations:
+    get:
+      tags: [team]
+      operationId: listInvitations
+      summary: The 200 most recent invitations
+      description: 'Requires `team.invitation.manage`. Pending invitations past their expiry are reported as `expired`.'
+      parameters:
+        - name: status
+          in: query
+          schema: { type: string, enum: [pending, accepted, revoked, expired] }
+      responses:
+        '200':
+          description: Invitations
+      content:
+        application/json:
+          schema: { $ref: '#/components/schemas/InvitationListEnvelope' }
+        '403': { $ref: '#/components/responses/Error' }
+    post:
+      tags: [team]
+      operationId: createInvitation
+      summary: Invite someone by email
+      description: |
+        Requires `team.invitation.manage`. Same escalation rules as updating a
+        member. `409 ALREADY_MEMBER`, `409 INVITATION_EXISTS` (a pending one
+        exists: resend it). Emails a single-use link valid for 7 days.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              allOf:
+                - $ref: '#/components/schemas/AccessInput'
+                - type: object
+                  required: [email]
+                  properties:
+                    email: { type: string, format: email, maxLength: 254 }
+      responses:
+        '201':
+          description: Invitation
+      content:
+        application/json:
+          schema: { $ref: '#/components/schemas/InvitationEnvelope' }
+        '403': { $ref: '#/components/responses/Error' }
+        '409': { $ref: '#/components/responses/Error' }
+        '422': { $ref: '#/components/responses/Error' }
+  /api/v1/team/invitations/{id}/resend:
+    post:
+      tags: [team]
+      operationId: resendInvitation
+      summary: Email a fresh link and restart the expiry
+      description: |
+        The previous link stops working. `429 RESEND_COOLDOWN` (60 s;
+        `details.retry_after_seconds`), `429 INVITATION_SEND_LIMIT` (5 sends),
+        `409 INVITATION_NOT_PENDING`.
+      parameters: [{ $ref: '#/components/parameters/Id' }]
+      responses:
+        '200':
+          description: Invitation
+      content:
+        application/json:
+          schema: { $ref: '#/components/schemas/InvitationEnvelope' }
+        '403': { $ref: '#/components/responses/Error' }
+        '404': { $ref: '#/components/responses/Error' }
+        '409': { $ref: '#/components/responses/Error' }
+        '429': { $ref: '#/components/responses/Error' }
+  /api/v1/team/invitations/{id}/revoke:
+    post:
+      tags: [team]
+      operationId: revokeInvitation
+      summary: Cancel a pending invitation
+      parameters: [{ $ref: '#/components/parameters/Id' }]
+      responses:
+        '200':
+          description: Invitation
+      content:
+        application/json:
+          schema: { $ref: '#/components/schemas/InvitationEnvelope' }
+        '403': { $ref: '#/components/responses/Error' }
+        '404': { $ref: '#/components/responses/Error' }
+        '409': { $ref: '#/components/responses/Error' }
+  /api/v1/roles/{id}:
+    patch:
+      tags: [access]
+      operationId: updateRole
+      summary: Edit a role (partial)
+      description: |
+        Requires `team.role.manage`. You must hold both the role's current and
+        new permissions. `409 ROLE_LOCKED` for the Owner role,
+        `409 ROLE_NAME_TAKEN`, `409 VERSION_CONFLICT`. Changing permissions
+        makes holders' tokens `TOKEN_STALE`.
+      parameters: [{ $ref: '#/components/parameters/Id' }]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [version]
+              properties:
+                name: { type: string, minLength: 2, maxLength: 60 }
+                description: { type: string, maxLength: 300 }
+                permissions: { type: array, items: { type: string }, minItems: 1 }
+                version: { type: integer }
+      responses:
+        '200':
+          description: Role
+      content:
+        application/json:
+          schema: { $ref: '#/components/schemas/RoleEnvelope' }
+        '403': { $ref: '#/components/responses/Error' }
+        '404': { $ref: '#/components/responses/Error' }
+        '409': { $ref: '#/components/responses/Error' }
+        '422': { $ref: '#/components/responses/Error' }
+    delete:
+      tags: [access]
+      operationId: deleteRole
+      summary: Delete a custom role
+      description: '`409 ROLE_LOCKED` for built-in roles; `409 ROLE_IN_USE` (`details.members`, `details.pending_invitations`).'
+      parameters: [{ $ref: '#/components/parameters/Id' }]
+      responses:
+        '204': { description: Deleted }
+        '403': { $ref: '#/components/responses/Error' }
+        '404': { $ref: '#/components/responses/Error' }
+        '409': { $ref: '#/components/responses/Error' }
+
+  # ─────────────────────────────── Invitee ───────────────────────────────
+  /api/v1/invitations/preview:
+    post:
+      tags: [auth]
+      operationId: previewInvitation
+      summary: Describe an invitation from its emailed token
+      description: |
+        Tokens travel in the body so they stay out of URLs and logs.
+        `404 INVITATION_INVALID` for unknown, used, revoked or expired tokens.
+        Rate-limited per IP.
+      security: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/InvitationTokenInput' }
+      responses:
+        '200':
+          description: Preview
+      content:
+        application/json:
+          schema: { $ref: '#/components/schemas/InvitationPreviewEnvelope' }
+        '404': { $ref: '#/components/responses/Error' }
+        '429': { $ref: '#/components/responses/Error' }
+  /api/v1/invitations/accept:
+    post:
+      tags: [auth]
+      operationId: acceptInvitation
+      summary: Create an account from an invitation and sign in
+      description: |
+        For invitees without a NexusOS account; the account starts verified.
+        `409 ACCOUNT_EXISTS` (sign in and use /invitations/join),
+        `422` for a weak password.
+      security: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              allOf:
+                - $ref: '#/components/schemas/InvitationTokenInput'
+                - type: object
+                  required: [name, password]
+                  properties:
+                    name: { type: string, minLength: 1, maxLength: 120 }
+                    password: { type: string, maxLength: 128 }
+      responses:
+        '201':
+          description: Signed in to the inviting business
+          headers:
+            Set-Cookie: { $ref: '#/components/headers/RefreshCookie' }
+      content:
+        application/json:
+          schema: { $ref: '#/components/schemas/AuthSessionEnvelope' }
+        '404': { $ref: '#/components/responses/Error' }
+        '409': { $ref: '#/components/responses/Error' }
+        '422': { $ref: '#/components/responses/Error' }
+        '429': { $ref: '#/components/responses/Error' }
+  /api/v1/invitations/join:
+    post:
+      tags: [auth]
+      operationId: joinInvitation
+      summary: Join the inviting business with the signed-in account
+      description: |
+        The invitation must be for the signed-in user's email
+        (`403 INVITATION_EMAIL_MISMATCH` otherwise). Reactivates a removed
+        membership. Returns a session switched to the business.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/InvitationTokenInput' }
+      responses:
+        '200':
+          description: Session switched to the business
+      content:
+        application/json:
+          schema: { $ref: '#/components/schemas/AuthSessionEnvelope' }
+        '401': { $ref: '#/components/responses/Error' }
+        '403': { $ref: '#/components/responses/Error' }
+        '404': { $ref: '#/components/responses/Error' }
+        '409': { $ref: '#/components/responses/Error' }
+        '429': { $ref: '#/components/responses/Error' }
 
   # ─────────────────────────────── Catalogue ───────────────────────────────
   /api/v1/categories:
@@ -1661,6 +2191,806 @@ paths:
         '422': { $ref: '#/components/responses/Error' }
 
   # ─────────────────────────────── Tax ───────────────────────────────
+  # ────────────────────────────── Inventory ──────────────────────────────
+  /api/v1/inventory/stock:
+    get:
+      tags: [inventory]
+      operationId: listStock
+      summary: Stock of every stock-tracked item in one branch
+      description: |
+        Requires `inventory.stock.view` in the branch. Lists active variants of products that track
+        stock, including ones never stocked there (zero). `available = on_hand - reserved`;
+        `reserved` stays 0 until orders arrive (Phase 6). `low_stock` when `available <= reorder_level`.
+        `q` matches product name, variant name or SKU (substring) or exact barcode.
+      parameters:
+        - { name: branch_id, in: query, required: true, schema: { type: string, format: uuid } }
+        - $ref: '#/components/parameters/Page'
+        - $ref: '#/components/parameters/PageSize'
+        - name: sort
+          in: query
+          description: 'Allowed: `product`, `sku`, `on_hand`, `available`. Default `product`.'
+          schema: { type: string }
+        - $ref: '#/components/parameters/Q'
+        - { name: category_id, in: query, description: Includes subcategories., schema: { type: string, format: uuid } }
+        - { name: low_stock, in: query, description: Only items at or below their reorder level., schema: { type: boolean } }
+        - { name: in_stock, in: query, description: Only items with stock on hand (not zero)., schema: { type: boolean } }
+      responses:
+        '200':
+          description: A page of stock levels
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/StockLevelPageEnvelope' }
+        '403': { $ref: '#/components/responses/Error' }
+        '422': { $ref: '#/components/responses/Error' }
+  /api/v1/inventory/variants/{id}/stock:
+    parameters:
+      - $ref: '#/components/parameters/Id'
+    get:
+      tags: [inventory]
+      operationId: getVariantStock
+      summary: One item's stock in every branch the caller can see
+      description: Active branches, plus archived ones that still hold stock.
+      responses:
+        '200':
+          description: Stock levels by branch, default branch first
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/StockLevelListEnvelope' }
+        '404': { $ref: '#/components/responses/Error' }
+  /api/v1/inventory/movements:
+    get:
+      tags: [inventory]
+      operationId: listStockMovements
+      summary: The stock ledger of one branch
+      description: |
+        Requires `inventory.stock.view` in the branch. Movements are append-only; each carries the
+        balance after it. `from` / `to` are business dates in the branch's time zone (inclusive).
+      parameters:
+        - { name: branch_id, in: query, required: true, schema: { type: string, format: uuid } }
+        - { name: variant_id, in: query, schema: { type: string, format: uuid } }
+        - { name: type, in: query, description: Comma-separated movement types., schema: { type: string } }
+        - { name: from, in: query, schema: { type: string, format: date } }
+        - { name: to, in: query, schema: { type: string, format: date } }
+        - $ref: '#/components/parameters/Page'
+        - $ref: '#/components/parameters/PageSize'
+        - name: sort
+          in: query
+          description: 'Allowed: `occurred_at`. Default `-occurred_at`.'
+          schema: { type: string }
+        - $ref: '#/components/parameters/Q'
+      responses:
+        '200':
+          description: A page of movements, newest first
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/StockMovementPageEnvelope' }
+        '403': { $ref: '#/components/responses/Error' }
+        '422': { $ref: '#/components/responses/Error' }
+  /api/v1/inventory/reorder-levels:
+    put:
+      tags: [inventory]
+      operationId: setReorderLevels
+      summary: Set or clear low-stock thresholds in one branch
+      description: Requires `inventory.reorder.manage` in the branch. Up to 500 items; `null` clears a level. Audited.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/ReorderLevelsInput' }
+      responses:
+        '204': { description: Saved }
+        '403': { $ref: '#/components/responses/Error' }
+        '422': { $ref: '#/components/responses/Error' }
+  /api/v1/stock-documents:
+    get:
+      tags: [inventory]
+      operationId: listStockDocuments
+      summary: Stock documents in the caller's branches
+      description: A document is visible when the caller can view stock in its branch or its counterpart branch.
+      parameters:
+        - { name: type, in: query, description: 'Comma-separated: `opening`, `adjustment`, `damage`, `production`, `transfer`, `request`.', schema: { type: string } }
+        - { name: status, in: query, description: Comma-separated statuses., schema: { type: string } }
+        - { name: branch_id, in: query, description: Either side of a transfer or request., schema: { type: string, format: uuid } }
+        - $ref: '#/components/parameters/Page'
+        - $ref: '#/components/parameters/PageSize'
+        - name: sort
+          in: query
+          description: 'Allowed: `created_at`, `document_date`, `number`, `status`. Default `-created_at`.'
+          schema: { type: string }
+        - { name: q, in: query, description: Document number (substring)., schema: { type: string, maxLength: 100 } }
+      responses:
+        '200':
+          description: A page of documents (without lines)
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/StockDocumentPageEnvelope' }
+        '422': { $ref: '#/components/responses/Error' }
+    post:
+      tags: [inventory]
+      operationId: createStockDocument
+      summary: Create a draft stock document
+      description: |
+        Requires `inventory.document.manage` in `branch_id`. Drafts have no number (`draft_ref` only).
+        Line direction is fixed for opening (`in`), damage (`out`), transfer (`out`) and request
+        (`in`); adjustments and production choose per line. Items must be active, track stock and
+        use at most their unit's decimals; an item appears once per direction.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/StockDocumentInput' }
+      responses:
+        '201':
+          description: Created draft
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/StockDocumentEnvelope' }
+        '403': { $ref: '#/components/responses/Error' }
+        '422': { $ref: '#/components/responses/Error' }
+  /api/v1/stock-documents/{id}:
+    parameters:
+      - $ref: '#/components/parameters/Id'
+    get:
+      tags: [inventory]
+      operationId: getStockDocument
+      summary: A stock document with its lines
+      responses:
+        '200':
+          description: The document
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/StockDocumentEnvelope' }
+        '404': { $ref: '#/components/responses/Error' }
+    patch:
+      tags: [inventory]
+      operationId: updateStockDocument
+      summary: Edit a draft
+      description: Only drafts. `lines`, when sent, replaces all lines. `version` is required.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/StockDocumentPatch' }
+      responses:
+        '200':
+          description: Updated draft
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/StockDocumentEnvelope' }
+        '403': { $ref: '#/components/responses/Error' }
+        '404': { $ref: '#/components/responses/Error' }
+        '409': { $ref: '#/components/responses/Error' }
+        '422': { $ref: '#/components/responses/Error' }
+    delete:
+      tags: [inventory]
+      operationId: deleteStockDocument
+      summary: Delete a draft
+      description: Only drafts. Deleting the transfer drafted for a request puts the request back to `submitted`.
+      responses:
+        '204': { description: Deleted }
+        '403': { $ref: '#/components/responses/Error' }
+        '404': { $ref: '#/components/responses/Error' }
+        '409': { $ref: '#/components/responses/Error' }
+  /api/v1/stock-documents/{id}/post:
+    parameters:
+      - $ref: '#/components/parameters/Id'
+    post:
+      tags: [inventory]
+      operationId: postStockDocument
+      summary: Post an opening stock, adjustment, damage or production document
+      description: |
+        Requires `inventory.document.post` in the branch. Allocates the number (gap-free per business
+        entity and financial year) and posts the movements in one transaction. Adjustments and damage
+        need a reason; production needs at least one `in` line; opening stock is refused
+        (`OPENING_STOCK_EXISTS`, `details.skus`) for items with stock history in the branch.
+        Negative stock (A2): under `block` → `409 INSUFFICIENT_STOCK`; under `warn` →
+        `409 NEGATIVE_STOCK_WARNING` unless `allow_negative` is true. Both carry `details.lines`.
+        A refused posting changes nothing and uses no number.
+      requestBody:
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/StockPostInput' }
+      responses:
+        '200':
+          description: Posted document
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/StockDocumentEnvelope' }
+        '403': { $ref: '#/components/responses/Error' }
+        '404': { $ref: '#/components/responses/Error' }
+        '409': { $ref: '#/components/responses/Error' }
+        '422': { $ref: '#/components/responses/Error' }
+  /api/v1/stock-documents/{id}/dispatch:
+    parameters:
+      - $ref: '#/components/parameters/Id'
+    post:
+      tags: [inventory]
+      operationId: dispatchStockTransfer
+      summary: Send a transfer (stock leaves the source branch)
+      description: Requires `inventory.document.post` in the source branch. Numbered; negative-stock rules as for post. Status becomes `in_transit`.
+      requestBody:
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/StockPostInput' }
+      responses:
+        '200':
+          description: Transfer in transit
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/StockDocumentEnvelope' }
+        '403': { $ref: '#/components/responses/Error' }
+        '404': { $ref: '#/components/responses/Error' }
+        '409': { $ref: '#/components/responses/Error' }
+  /api/v1/stock-documents/{id}/receive:
+    parameters:
+      - $ref: '#/components/parameters/Id'
+    post:
+      tags: [inventory]
+      operationId: receiveStockTransfer
+      summary: Receive a transfer at the destination branch
+      description: Requires `inventory.transfer.receive` in the destination branch.
+      responses:
+        '200':
+          description: Transfer received
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/StockDocumentEnvelope' }
+        '403': { $ref: '#/components/responses/Error' }
+        '404': { $ref: '#/components/responses/Error' }
+        '409': { $ref: '#/components/responses/Error' }
+  /api/v1/stock-documents/{id}/submit:
+    parameters:
+      - $ref: '#/components/parameters/Id'
+    post:
+      tags: [inventory]
+      operationId: submitStockRequest
+      summary: Send a stock request to the supplying branch
+      description: Requires `inventory.document.manage` in the requesting branch. Numbered.
+      responses:
+        '200':
+          description: Request submitted
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/StockDocumentEnvelope' }
+        '403': { $ref: '#/components/responses/Error' }
+        '404': { $ref: '#/components/responses/Error' }
+        '409': { $ref: '#/components/responses/Error' }
+  /api/v1/stock-documents/{id}/cancel:
+    parameters:
+      - $ref: '#/components/parameters/Id'
+    post:
+      tags: [inventory]
+      operationId: cancelStockRequest
+      summary: Withdraw a submitted request
+      description: Requires `inventory.document.manage` in the requesting branch.
+      responses:
+        '200':
+          description: Request cancelled
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/StockDocumentEnvelope' }
+        '403': { $ref: '#/components/responses/Error' }
+        '404': { $ref: '#/components/responses/Error' }
+        '409': { $ref: '#/components/responses/Error' }
+  /api/v1/stock-documents/{id}/fulfil:
+    parameters:
+      - $ref: '#/components/parameters/Id'
+    post:
+      tags: [inventory]
+      operationId: fulfilStockRequest
+      summary: Answer a request with a transfer draft
+      description: |
+        Requires `inventory.document.post` in the supplying branch. Creates a transfer draft from the
+        supplier to the requester with the requested lines (editable before dispatch) and returns it.
+        The request becomes `fulfilled`.
+      responses:
+        '201':
+          description: The new transfer draft
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/StockDocumentEnvelope' }
+        '403': { $ref: '#/components/responses/Error' }
+        '404': { $ref: '#/components/responses/Error' }
+        '409': { $ref: '#/components/responses/Error' }
+  /api/v1/stock-documents/{id}/reject:
+    parameters:
+      - $ref: '#/components/parameters/Id'
+    post:
+      tags: [inventory]
+      operationId: rejectStockRequest
+      summary: Decline a submitted request
+      description: Requires `inventory.document.post` in the supplying branch. The reason is kept as `decision_note`.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [reason]
+              properties:
+                reason: { type: string, minLength: 1, maxLength: 500 }
+      responses:
+        '200':
+          description: Request rejected
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/StockDocumentEnvelope' }
+        '403': { $ref: '#/components/responses/Error' }
+        '404': { $ref: '#/components/responses/Error' }
+        '409': { $ref: '#/components/responses/Error' }
+        '422': { $ref: '#/components/responses/Error' }
+  /api/v1/payment-modes:
+    get:
+      tags: [billing]
+      operationId: listPaymentModes
+      summary: Payment modes in display order
+      description: Any member of the business may read them. New businesses start with Cash, UPI, Card, Bank transfer and Cheque.
+      parameters:
+        - { name: include_inactive, in: query, schema: { type: boolean, default: false } }
+      responses:
+        '200':
+          description: The modes
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/PaymentModeListEnvelope' }
+    post:
+      tags: [billing]
+      operationId: createPaymentMode
+      summary: Add a payment mode
+      description: Requires `billing.payment_mode.manage`. Names are unique (case-insensitive). Audited.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/PaymentModeInput' }
+      responses:
+        '201':
+          description: Created
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/PaymentModeEnvelope' }
+        '403': { $ref: '#/components/responses/Error' }
+        '422': { $ref: '#/components/responses/Error' }
+  /api/v1/payment-modes/{id}:
+    parameters:
+      - $ref: '#/components/parameters/Id'
+    patch:
+      tags: [billing]
+      operationId: updatePaymentMode
+      summary: Rename, retype, reorder or switch off a payment mode
+      description: Requires `billing.payment_mode.manage` and `version`. Modes are never deleted; switch them off instead. Audited.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/PaymentModeInput' }
+      responses:
+        '200':
+          description: Updated
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/PaymentModeEnvelope' }
+        '404': { $ref: '#/components/responses/Error' }
+        '409': { $ref: '#/components/responses/Error' }
+        '422': { $ref: '#/components/responses/Error' }
+  /api/v1/pos/quote:
+    post:
+      tags: [pos]
+      operationId: quoteSale
+      summary: Price and tax a cart without saving anything
+      description: |
+        Requires `pos.sale.create` in `branch_id`. Prices resolve for the retail channel on the
+        branch's business date (R4); tax follows the GST rules (R6) and the business's
+        `pricing_tax_mode`; the total is rounded by `round_off_step` (A9).
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/SaleQuoteInput' }
+      responses:
+        '200':
+          description: What the cart would be invoiced at now
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/SaleQuoteEnvelope' }
+        '403': { $ref: '#/components/responses/Error' }
+        '422': { $ref: '#/components/responses/Error' }
+  /api/v1/pos/checkout:
+    post:
+      tags: [pos]
+      operationId: checkout
+      summary: Complete a retail sale
+      description: |
+        Requires `pos.sale.create` in `branch_id`. In one transaction: issues a finalised tax invoice
+        or bill of supply (A3) numbered gap-free from the business entity's series (R2), takes the
+        stock out of the branch (C2, negative-stock policy A2), records the payments and, for a
+        customer, posts the invoice and payments to their account. Any unpaid balance goes on account
+        and needs an approved customer within their own and their group's credit limits (A6);
+        `override_credit_limit` needs `billing.credit.override`. Retrying with the same
+        Idempotency-Key and body returns the same sale (`Idempotent-Replayed: true`). Audited.
+
+        Errors: `PAYMENT_INCOMPLETE` (walk-in not fully paid), `PAYMENT_EXCEEDS_TOTAL`,
+        `CUSTOMER_NOT_APPROVED`, `CREDIT_LIMIT_EXCEEDED` (details: scope, credit_limit, outstanding,
+        requested, available), `PRICE_CHANGED` (`expected_total` no longer matches),
+        `NEGATIVE_STOCK_WARNING` / `INSUFFICIENT_STOCK`, `TAX_RULE_UNRESOLVED`,
+        `FINANCIAL_YEAR_CLOSED`, `IDEMPOTENCY_IN_PROGRESS`, `POS_SESSION_REQUIRED` (open a till session first).
+        Line discounts need `pos.discount.apply`; price overrides need `pos.price.override` (audited).
+      parameters:
+        - $ref: '#/components/parameters/IdempotencyKey'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/CheckoutInput' }
+      responses:
+        '201':
+          description: The finalised invoice with its lines and payments
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/InvoiceDetailEnvelope' }
+        '403': { $ref: '#/components/responses/Error' }
+        '409': { $ref: '#/components/responses/Error' }
+        '422': { $ref: '#/components/responses/Error' }
+  /api/v1/invoices:
+    get:
+      tags: [billing]
+      operationId: listInvoices
+      summary: Invoices in the caller's branches
+      description: Requires `billing.invoice.view`; members limited to some branches see only theirs.
+      parameters:
+        - { name: branch_id, in: query, schema: { type: string, format: uuid } }
+        - { name: customer_id, in: query, schema: { type: string, format: uuid } }
+        - { name: doc_kind, in: query, description: 'Comma-separated: `tax_invoice`, `bill_of_supply`.', schema: { type: string } }
+        - { name: status, in: query, description: 'Comma-separated: `draft`, `discarded`, `finalised`, `cancelled`.', schema: { type: string } }
+        - { name: payment_status, in: query, description: 'Comma-separated: `unpaid`, `partial`, `paid`.', schema: { type: string } }
+        - { name: channel, in: query, description: 'Comma-separated: `retail`, `bulk`.', schema: { type: string } }
+        - { name: overdue, in: query, description: Finalised, not fully paid, past the due date., schema: { type: boolean, default: false } }
+        - { name: created_by, in: query, description: '`me` (your sales history) or a user ID.', schema: { type: string } }
+        - { name: pos_session_id, in: query, schema: { type: string, format: uuid } }
+        - { name: from, in: query, description: Invoice date from (inclusive)., schema: { type: string, format: date } }
+        - { name: to, in: query, description: Invoice date to (inclusive)., schema: { type: string, format: date } }
+        - $ref: '#/components/parameters/Page'
+        - $ref: '#/components/parameters/PageSize'
+        - name: sort
+          in: query
+          description: 'Allowed: `created_at`, `invoice_date`, `number`, `grand_total`, `due_date`. Default `-created_at`.'
+          schema: { type: string }
+        - { name: q, in: query, description: Invoice number or bill-to name (substring)., schema: { type: string, maxLength: 100 } }
+      responses:
+        '200':
+          description: A page of invoices (without lines)
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/InvoicePageEnvelope' }
+        '422': { $ref: '#/components/responses/Error' }
+  /api/v1/invoices/{id}:
+    parameters:
+      - $ref: '#/components/parameters/Id'
+    get:
+      tags: [billing]
+      operationId: getInvoice
+      summary: An invoice with its lines and the payments applied to it
+      responses:
+        '200':
+          description: The invoice
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/InvoiceDetailEnvelope' }
+        '404': { $ref: '#/components/responses/Error' }
+  /api/v1/payments:
+    get:
+      tags: [billing]
+      operationId: listPayments
+      summary: Payments taken at the counter and receipts from customers
+      description: Requires `billing.payment.view`; members limited to some branches see only theirs.
+      parameters:
+        - { name: branch_id, in: query, schema: { type: string, format: uuid } }
+        - { name: customer_id, in: query, schema: { type: string, format: uuid } }
+        - { name: payment_mode_id, in: query, schema: { type: string, format: uuid } }
+        - { name: source, in: query, description: 'Comma-separated: `pos_sale`, `receipt`.', schema: { type: string } }
+        - { name: unallocated, in: query, description: Only payments with an amount still on account., schema: { type: boolean, default: false } }
+        - { name: from, in: query, schema: { type: string, format: date } }
+        - { name: to, in: query, schema: { type: string, format: date } }
+        - $ref: '#/components/parameters/Page'
+        - $ref: '#/components/parameters/PageSize'
+        - name: sort
+          in: query
+          description: 'Allowed: `created_at`, `received_on`, `amount`, `number`. Default `-created_at`.'
+          schema: { type: string }
+        - { name: q, in: query, description: Receipt number or reference (substring)., schema: { type: string, maxLength: 100 } }
+      responses:
+        '200':
+          description: A page of payments (without allocations)
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/PaymentPageEnvelope' }
+        '422': { $ref: '#/components/responses/Error' }
+    post:
+      tags: [billing]
+      operationId: recordReceipt
+      summary: Record money received from a customer
+      description: |
+        Requires `billing.payment.record` in `branch_id`. Numbered from the receipt series of the
+        branch's business entity; credits the customer's account and applies the amount to the
+        listed invoices (finalised, the customer's, same business entity, at most the amount due).
+        What isn't applied stays on account (`unallocated_amount`). Idempotent. Audited.
+      parameters:
+        - $ref: '#/components/parameters/IdempotencyKey'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/ReceiptInput' }
+      responses:
+        '201':
+          description: The receipt with its allocations
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/PaymentEnvelope' }
+        '403': { $ref: '#/components/responses/Error' }
+        '422': { $ref: '#/components/responses/Error' }
+  /api/v1/payments/{id}:
+    parameters:
+      - $ref: '#/components/parameters/Id'
+    get:
+      tags: [billing]
+      operationId: getPayment
+      summary: A payment with its allocations
+      responses:
+        '200':
+          description: The payment
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/PaymentEnvelope' }
+        '404': { $ref: '#/components/responses/Error' }
+  /api/v1/customers/{id}/account:
+    parameters:
+      - $ref: '#/components/parameters/Id'
+    get:
+      tags: [receivables]
+      operationId: getCustomerAccount
+      summary: A customer's balance, credit and open invoices
+      description: Requires `receivables.ledger.view`. Outstanding = opening balance + ledger; negative is an advance held.
+      responses:
+        '200':
+          description: The account
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/CustomerAccountEnvelope' }
+        '404': { $ref: '#/components/responses/Error' }
+  /api/v1/customers/{id}/ledger:
+    parameters:
+      - $ref: '#/components/parameters/Id'
+    get:
+      tags: [receivables]
+      operationId: getCustomerLedger
+      summary: A customer's statement with running balances
+      description: |
+        Requires `receivables.ledger.view`. Defaults: `to` = today, `from` = 30 days earlier. At most
+        2000 entries per statement (`RANGE_TOO_LARGE` beyond that).
+      parameters:
+        - { name: from, in: query, schema: { type: string, format: date } }
+        - { name: to, in: query, schema: { type: string, format: date } }
+      responses:
+        '200':
+          description: The statement
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/CustomerStatementEnvelope' }
+        '404': { $ref: '#/components/responses/Error' }
+        '422': { $ref: '#/components/responses/Error' }
+  /api/v1/pos/sessions:
+    get:
+      tags: [pos]
+      operationId: listPosSessions
+      summary: Till sessions
+      description: Your own sessions, plus everyone's in branches where you hold `pos.session.manage`.
+      parameters:
+        - { name: branch_id, in: query, schema: { type: string, format: uuid } }
+        - { name: opened_by, in: query, schema: { type: string, format: uuid } }
+        - { name: status, in: query, description: 'Comma-separated: `open`, `closed`.', schema: { type: string } }
+        - $ref: '#/components/parameters/Page'
+        - $ref: '#/components/parameters/PageSize'
+        - { name: sort, in: query, description: 'Allowed: `opened_at`, `closed_at`. Default `-opened_at`.', schema: { type: string } }
+      responses:
+        '200':
+          description: A page of sessions (without summaries)
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/PosSessionPageEnvelope' }
+        '422': { $ref: '#/components/responses/Error' }
+    post:
+      tags: [pos]
+      operationId: openPosSession
+      summary: Open your till session at a branch
+      description: Requires `pos.sale.create` in `branch_id`. One open session per cashier per branch (`POS_SESSION_ALREADY_OPEN`). Audited.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [branch_id, opening_float]
+              properties:
+                branch_id: { type: string, format: uuid }
+                opening_float: { type: string, description: Cash in the drawer at the start }
+      responses:
+        '201':
+          description: The session
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/PosSessionDetailEnvelope' }
+        '403': { $ref: '#/components/responses/Error' }
+        '409': { $ref: '#/components/responses/Error' }
+        '422': { $ref: '#/components/responses/Error' }
+  /api/v1/pos/sessions/current:
+    get:
+      tags: [pos]
+      operationId: currentPosSession
+      summary: Your open session at a branch, with its running summary
+      parameters:
+        - { name: branch_id, in: query, required: true, schema: { type: string, format: uuid } }
+      responses:
+        '200':
+          description: The session, or null when none is open
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/PosSessionCurrentEnvelope' }
+        '403': { $ref: '#/components/responses/Error' }
+        '422': { $ref: '#/components/responses/Error' }
+  /api/v1/pos/sessions/{id}:
+    parameters:
+      - $ref: '#/components/parameters/Id'
+    get:
+      tags: [pos]
+      operationId: getPosSession
+      summary: A session with its summary (sales, takings and refunds by mode, expected cash)
+      responses:
+        '200':
+          description: The session
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/PosSessionDetailEnvelope' }
+        '404': { $ref: '#/components/responses/Error' }
+  /api/v1/pos/sessions/{id}/close:
+    parameters:
+      - $ref: '#/components/parameters/Id'
+    post:
+      tags: [pos]
+      operationId: closePosSession
+      summary: Close a session with the counted cash
+      description: |
+        Your own session, or another cashier's with `pos.session.manage`. Waits for sales in flight;
+        records expected cash (float + cash taken − cash refunded), counted cash and the difference. Audited.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [counted_cash, version]
+              properties:
+                counted_cash: { type: string }
+                note: { type: string, maxLength: 500 }
+                version: { type: integer }
+      responses:
+        '200':
+          description: The closed session
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/PosSessionDetailEnvelope' }
+        '403': { $ref: '#/components/responses/Error' }
+        '404': { $ref: '#/components/responses/Error' }
+        '409': { $ref: '#/components/responses/Error' }
+        '422': { $ref: '#/components/responses/Error' }
+  /api/v1/pos/counter-board:
+    get:
+      tags: [pos]
+      operationId: getCounterBoard
+      summary: Sales being prepared or ready to collect at a branch, oldest first
+      parameters:
+        - { name: branch_id, in: query, required: true, schema: { type: string, format: uuid } }
+      responses:
+        '200':
+          description: The board
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/CounterTicketListEnvelope' }
+        '403': { $ref: '#/components/responses/Error' }
+        '422': { $ref: '#/components/responses/Error' }
+  /api/v1/invoices/{id}/counter-status:
+    parameters:
+      - $ref: '#/components/parameters/Id'
+    post:
+      tags: [pos]
+      operationId: setCounterStatus
+      summary: Move a sale on the counter board (preparing → ready → handed_over)
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [counter_status]
+              properties:
+                counter_status: { type: string, enum: [ready, handed_over] }
+      responses:
+        '200':
+          description: The ticket
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/CounterTicketEnvelope' }
+        '404': { $ref: '#/components/responses/Error' }
+        '409': { $ref: '#/components/responses/Error' }
+        '422': { $ref: '#/components/responses/Error' }
+  /api/v1/invoices/{id}/credit-notes:
+    parameters:
+      - $ref: '#/components/parameters/Id'
+    post:
+      tags: [billing]
+      operationId: issueCreditNote
+      summary: Take goods back against an invoice
+      description: |
+        Requires `billing.credit_note.create` in the invoice's branch. A sale is never cancelled (R3); it is
+        corrected with a credit note, numbered from the `credit_note` series. Tax is reversed in proportion to
+        the original lines, exactly once a line is fully returned, and all credit notes together never exceed
+        the invoice. The credit is applied to what is still due on the invoice, then refunded; for a customer,
+        anything not refunded stays on account. A walk-in must be refunded in full (`REFUND_REQUIRED`).
+        Restocked lines return to the branch as `sale_return` movements. Cash refunds need your open till
+        session (`POS_SESSION_REQUIRED`). Idempotent. Audited.
+      parameters:
+        - $ref: '#/components/parameters/IdempotencyKey'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/CreditNoteInput' }
+      responses:
+        '201':
+          description: The credit note
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/CreditNoteEnvelope' }
+        '403': { $ref: '#/components/responses/Error' }
+        '404': { $ref: '#/components/responses/Error' }
+        '409': { $ref: '#/components/responses/Error' }
+        '422': { $ref: '#/components/responses/Error' }
+  /api/v1/credit-notes:
+    get:
+      tags: [billing]
+      operationId: listCreditNotes
+      summary: Credit notes in the caller's branches
+      parameters:
+        - { name: branch_id, in: query, schema: { type: string, format: uuid } }
+        - { name: customer_id, in: query, schema: { type: string, format: uuid } }
+        - { name: invoice_id, in: query, schema: { type: string, format: uuid } }
+        - { name: from, in: query, schema: { type: string, format: date } }
+        - { name: to, in: query, schema: { type: string, format: date } }
+        - $ref: '#/components/parameters/Page'
+        - $ref: '#/components/parameters/PageSize'
+        - { name: sort, in: query, description: 'Allowed: `created_at`, `credit_date`, `number`, `grand_total`. Default `-created_at`.', schema: { type: string } }
+        - { name: q, in: query, description: Number or reason (substring)., schema: { type: string, maxLength: 100 } }
+      responses:
+        '200':
+          description: A page of credit notes (without lines)
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/CreditNotePageEnvelope' }
+        '422': { $ref: '#/components/responses/Error' }
+  /api/v1/credit-notes/{id}:
+    parameters:
+      - $ref: '#/components/parameters/Id'
+    get:
+      tags: [billing]
+      operationId: getCreditNote
+      summary: A credit note with its lines and refunds
+      responses:
+        '200':
+          description: The credit note
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/CreditNoteEnvelope' }
+        '404': { $ref: '#/components/responses/Error' }
   /api/v1/tax/rule-sets:
     get:
       tags: [tax]
@@ -2420,6 +3750,11 @@ components:
       in: path
       required: true
       schema: { type: string, format: uuid }
+    StepKey:
+      name: key
+      in: path
+      required: true
+      schema: { type: string, enum: [business_profile, entities_tax, branches, modules, products, customers, team, preferences] }
     ChildId:
       name: childId
       in: path
@@ -2644,8 +3979,10 @@ components:
         data: { $ref: '#/components/schemas/Me' }
     MyPermissions:
       type: object
-      required: [permissions, is_owner, all_branches, branch_ids]
+      required: [permissions, is_owner, all_branches, branch_ids, tenant_status, enabled_modules]
       properties:
+        tenant_status: { type: string, enum: [onboarding, active, suspended, closed] }
+        enabled_modules: { type: array, items: { type: string, enum: [retail, bulk] }, description: Workspaces offered besides management }
         permissions:
           type: array
           items: { type: string }
@@ -2694,6 +4031,30 @@ components:
           type: string
           maxLength: 2000
           description: The list's URL query without page, e.g. `sort=-updated_at&status=active`.
+    TourStatus:
+      type: string
+      enum: [completed, dismissed]
+    TourState:
+      type: object
+      required: [key, status, updated_at]
+      properties:
+        key: { type: string }
+        status: { $ref: '#/components/schemas/TourStatus' }
+        updated_at: { type: string, format: date-time }
+    TourStateEnvelope:
+      type: object
+      required: [success, data]
+      properties:
+        success: { type: boolean, const: true }
+        data: { $ref: '#/components/schemas/TourState' }
+    TourStateListEnvelope:
+      type: object
+      required: [success, data]
+      properties:
+        success: { type: boolean, const: true }
+        data:
+          type: array
+          items: { $ref: '#/components/schemas/TourState' }
     TablePreferences:
       type: object
       required: [table_key, columns, saved_views, updated_at]
@@ -2745,8 +4106,10 @@ components:
       allOf:
         - $ref: '#/components/schemas/TenantSummary'
         - type: object
-          required: [country, currency, timezone, state, city, created_at]
+          required: [country, currency, timezone, state, city, created_at, settings, version]
           properties:
+            settings: { $ref: '#/components/schemas/TenantSettings' }
+            version: { type: integer }
             country: { type: string }
             currency: { type: string }
             timezone: { type: string }
@@ -2812,7 +4175,7 @@ components:
           items: { $ref: '#/components/schemas/BusinessEntity' }
     Branch:
       type: object
-      required: [id, business_entity_id, name, code, address, state_code, timezone, phone, status, is_default, version]
+      required: [id, business_entity_id, name, code, address, state_code, timezone, phone, status, is_default, negative_stock_policy, version]
       properties:
         id: { type: string, format: uuid }
         business_entity_id: { type: string, format: uuid }
@@ -2824,6 +4187,7 @@ components:
         phone: { type: [string, 'null'] }
         status: { type: string, enum: [active, inactive] }
         is_default: { type: boolean }
+        negative_stock_policy: { type: [string, 'null'], enum: [allow, warn, block, null], description: Overrides the business setting; null uses it }
         version: { type: integer }
     BranchInput:
       type: object
@@ -2837,6 +4201,7 @@ components:
         timezone: { type: string, default: Asia/Kolkata }
         phone: { type: string, pattern: '^\+?[0-9]{7,15}$' }
         is_default: { type: boolean }
+        negative_stock_policy: { type: [string, 'null'], enum: [allow, warn, block, null], description: Null uses the business setting }
     BranchUpdate:
       allOf:
         - $ref: '#/components/schemas/BranchInput'
@@ -2863,8 +4228,9 @@ components:
     # Access
     Role:
       type: object
-      required: [id, key, name, description, is_system, is_owner, permissions]
+      required: [id, key, name, description, is_system, is_owner, permissions, version]
       properties:
+        version: { type: integer }
         id: { type: string, format: uuid }
         key: { type: string }
         name: { type: string }
@@ -3202,6 +4568,738 @@ components:
         status: { type: string, enum: [active, inactive] }
         archived_at: { type: [string, 'null'], format: date-time }
         updated_at: { type: string, format: date-time }
+    StockBranchRef:
+      type: object
+      required: [id, name, code]
+      properties:
+        id: { type: string, format: uuid }
+        name: { type: string }
+        code: { type: string }
+    StockVariantRef:
+      type: object
+      required: [id, sku, name, product_id, product_name, unit]
+      properties:
+        id: { type: string, format: uuid }
+        sku: { type: string }
+        name: { type: string, description: Variant name; empty for simple products }
+        product_id: { type: string, format: uuid }
+        product_name: { type: string }
+        unit:
+          type: object
+          required: [code, decimals_allowed]
+          properties:
+            code: { type: string }
+            decimals_allowed: { type: integer }
+    StockLevel:
+      type: object
+      required: [branch, variant, on_hand, reserved, available, reorder_level, low_stock, updated_at]
+      properties:
+        branch: { $ref: '#/components/schemas/StockBranchRef' }
+        variant: { $ref: '#/components/schemas/StockVariantRef' }
+        on_hand: { type: string, description: Physical stock (may be negative under allow/warn) }
+        reserved: { type: string }
+        available: { type: string, description: on_hand - reserved }
+        reorder_level: { type: [string, 'null'] }
+        low_stock: { type: boolean }
+        updated_at: { type: [string, 'null'], format: date-time }
+    StockLevelPageEnvelope:
+      type: object
+      required: [success, data, meta]
+      properties:
+        success: { type: boolean, const: true }
+        data: { type: array, items: { $ref: '#/components/schemas/StockLevel' } }
+        meta: { $ref: '#/components/schemas/PageMeta' }
+    StockLevelListEnvelope:
+      type: object
+      required: [success, data]
+      properties:
+        success: { type: boolean, const: true }
+        data: { type: array, items: { $ref: '#/components/schemas/StockLevel' } }
+    StockMovementType:
+      type: string
+      enum: [opening, sale, sale_return, dispatch, delivery, handover, adjustment, transfer_out, transfer_in, damage, production_in, production_out]
+    StockMovement:
+      type: object
+      required: [id, occurred_at, branch, variant, type, qty, balance_after, source, posted_by]
+      properties:
+        id: { type: string, format: uuid }
+        occurred_at: { type: string, format: date-time }
+        branch: { $ref: '#/components/schemas/StockBranchRef' }
+        variant: { $ref: '#/components/schemas/StockVariantRef' }
+        type: { $ref: '#/components/schemas/StockMovementType' }
+        qty: { type: string, description: Signed; negative removes stock }
+        balance_after: { type: string }
+        source:
+          type: object
+          required: [type, id, number]
+          properties:
+            type: { type: string, example: stock_document }
+            id: { type: string, format: uuid }
+            number: { type: [string, 'null'] }
+        posted_by: { oneOf: [{ $ref: '#/components/schemas/Ref' }, { type: 'null' }] }
+    StockMovementPageEnvelope:
+      type: object
+      required: [success, data, meta]
+      properties:
+        success: { type: boolean, const: true }
+        data: { type: array, items: { $ref: '#/components/schemas/StockMovement' } }
+        meta: { $ref: '#/components/schemas/PageMeta' }
+    ReorderLevelsInput:
+      type: object
+      required: [branch_id, items]
+      properties:
+        branch_id: { type: string, format: uuid }
+        items:
+          type: array
+          minItems: 1
+          maxItems: 500
+          items:
+            type: object
+            required: [variant_id, reorder_level]
+            properties:
+              variant_id: { type: string, format: uuid }
+              reorder_level: { type: [string, 'null'], description: Decimal string; null clears }
+    StockDocumentType:
+      type: string
+      enum: [opening, adjustment, damage, production, transfer, request]
+    StockDocumentStatus:
+      type: string
+      enum: [draft, posted, in_transit, received, submitted, fulfilled, rejected, cancelled]
+    StockDocRef:
+      type: object
+      required: [id, number, status]
+      properties:
+        id: { type: string, format: uuid }
+        number: { type: [string, 'null'] }
+        status: { $ref: '#/components/schemas/StockDocumentStatus' }
+    StockLine:
+      type: object
+      required: [id, position, variant, qty, direction, note]
+      properties:
+        id: { type: string, format: uuid }
+        position: { type: integer }
+        variant: { $ref: '#/components/schemas/StockVariantRef' }
+        qty: { type: string }
+        direction: { type: string, enum: [in, out] }
+        note: { type: string }
+    StockLineInput:
+      type: object
+      required: [variant_id, qty]
+      properties:
+        variant_id: { type: string, format: uuid }
+        qty: { type: string, description: 'Above zero, at most the unit''s decimals' }
+        direction: { type: string, enum: [in, out], description: Required for adjustment and production }
+        note: { type: string, maxLength: 200 }
+    StockDocument:
+      type: object
+      required: [id, type, number, draft_ref, branch, to_branch, document_date, status, reason, notes, decision_note,
+                 request, fulfilment, line_count, created_by, created_at, posted_by, posted_at, received_by,
+                 received_at, decided_by, decided_at, updated_at, version]
+      properties:
+        id: { type: string, format: uuid }
+        type: { $ref: '#/components/schemas/StockDocumentType' }
+        number: { type: [string, 'null'], description: Allocated when the document leaves draft }
+        draft_ref: { type: string, example: DRAFT-7F3K2A }
+        branch: { $ref: '#/components/schemas/StockBranchRef' }
+        to_branch:
+          description: 'Transfer: destination. Request: the branch asked for stock.'
+          oneOf: [{ $ref: '#/components/schemas/StockBranchRef' }, { type: 'null' }]
+        document_date: { type: string, format: date }
+        status: { $ref: '#/components/schemas/StockDocumentStatus' }
+        reason: { type: string }
+        notes: { type: string }
+        decision_note: { type: string, description: Why a request was rejected }
+        request: { oneOf: [{ $ref: '#/components/schemas/StockDocRef' }, { type: 'null' }], description: The request a transfer fulfils }
+        fulfilment: { oneOf: [{ $ref: '#/components/schemas/StockDocRef' }, { type: 'null' }], description: The transfer fulfilling a request }
+        line_count: { type: integer }
+        lines: { type: array, items: { $ref: '#/components/schemas/StockLine' }, description: Omitted in lists }
+        created_by: { $ref: '#/components/schemas/Ref' }
+        created_at: { type: string, format: date-time }
+        posted_by: { oneOf: [{ $ref: '#/components/schemas/Ref' }, { type: 'null' }], description: 'Who posted, dispatched or submitted it' }
+        posted_at: { type: [string, 'null'], format: date-time }
+        received_by: { oneOf: [{ $ref: '#/components/schemas/Ref' }, { type: 'null' }] }
+        received_at: { type: [string, 'null'], format: date-time }
+        decided_by: { oneOf: [{ $ref: '#/components/schemas/Ref' }, { type: 'null' }] }
+        decided_at: { type: [string, 'null'], format: date-time }
+        updated_at: { type: string, format: date-time }
+        version: { type: integer }
+    StockDocumentInput:
+      type: object
+      required: [type, branch_id]
+      properties:
+        type: { $ref: '#/components/schemas/StockDocumentType' }
+        branch_id: { type: string, format: uuid }
+        to_branch_id: { type: [string, 'null'], format: uuid, description: Required for transfer and request; must differ from branch_id }
+        document_date: { type: string, format: date, description: Default today in the branch's time zone; not in the future }
+        reason: { type: string, maxLength: 500 }
+        notes: { type: string, maxLength: 2000 }
+        lines: { type: array, maxItems: 500, items: { $ref: '#/components/schemas/StockLineInput' } }
+    StockDocumentPatch:
+      type: object
+      required: [version]
+      properties:
+        to_branch_id: { type: [string, 'null'], format: uuid }
+        document_date: { type: string, format: date }
+        reason: { type: string, maxLength: 500 }
+        notes: { type: string, maxLength: 2000 }
+        lines: { type: array, maxItems: 500, items: { $ref: '#/components/schemas/StockLineInput' } }
+        version: { type: integer }
+    StockPostInput:
+      type: object
+      properties:
+        allow_negative: { type: boolean, default: false, description: Confirms posting after NEGATIVE_STOCK_WARNING; never overrides block }
+    StockDocumentEnvelope:
+      type: object
+      required: [success, data]
+      properties:
+        success: { type: boolean, const: true }
+        data: { $ref: '#/components/schemas/StockDocument' }
+    StockDocumentPageEnvelope:
+      type: object
+      required: [success, data, meta]
+      properties:
+        success: { type: boolean, const: true }
+        data: { type: array, items: { $ref: '#/components/schemas/StockDocument' } }
+        meta: { $ref: '#/components/schemas/PageMeta' }
+    PaymentMode:
+      type: object
+      required: [id, name, type, active, position, version]
+      properties:
+        id: { type: string, format: uuid }
+        name: { type: string }
+        type: { type: string, enum: [cash, upi, card, bank, cheque, other], description: Only cash takes a tendered amount }
+        active: { type: boolean }
+        position: { type: integer }
+        version: { type: integer }
+    PaymentModeInput:
+      type: object
+      properties:
+        name: { type: string, minLength: 1, maxLength: 60 }
+        type: { type: string, enum: [cash, upi, card, bank, cheque, other] }
+        active: { type: boolean }
+        position: { type: integer, minimum: 0, maximum: 999 }
+        version: { type: integer, description: Required on update }
+    PaymentModeEnvelope:
+      type: object
+      required: [success, data]
+      properties:
+        success: { type: boolean, const: true }
+        data: { $ref: '#/components/schemas/PaymentMode' }
+    PaymentModeListEnvelope:
+      type: object
+      required: [success, data]
+      properties:
+        success: { type: boolean, const: true }
+        data: { type: array, items: { $ref: '#/components/schemas/PaymentMode' } }
+    SaleLineInput:
+      type: object
+      required: [variant_id, qty]
+      properties:
+        variant_id: { type: string, format: uuid }
+        qty: { type: string, description: Decimal as a string, e.g. "12.50" }
+        unit_price: { type: [string, 'null'], description: Overrides the resolved price; needs pos.price.override }
+        discount_amount: { type: [string, 'null'], description: Amount off the line; needs pos.discount.apply }
+        discount_percent: { type: [string, 'null'], description: Percentage off the line (not with discount_amount); needs pos.discount.apply }
+    SaleQuoteInput:
+      type: object
+      required: [branch_id, lines]
+      properties:
+        branch_id: { type: string, format: uuid }
+        customer_id: { type: [string, 'null'], format: uuid, description: Null for a walk-in }
+        lines: { type: array, minItems: 1, maxItems: 200, items: { $ref: '#/components/schemas/SaleLineInput' } }
+    SalePaymentInput:
+      type: object
+      required: [payment_mode_id, amount]
+      properties:
+        payment_mode_id: { type: string, format: uuid }
+        amount: { type: string, description: Decimal as a string, e.g. "12.50" }
+        tendered: { type: [string, 'null'], description: Cash handed over (cash modes only); change = tendered − amount }
+        reference: { type: string, maxLength: 100 }
+    CheckoutInput:
+      allOf:
+        - $ref: '#/components/schemas/SaleQuoteInput'
+        - type: object
+          properties:
+            customer_name: { type: string, maxLength: 200, description: Walk-in name for the invoice }
+            customer_phone: { type: [string, 'null'] }
+            payments: { type: array, maxItems: 10, items: { $ref: '#/components/schemas/SalePaymentInput' } }
+            expected_total: { type: [string, 'null'], description: The total shown to the customer; a mismatch gives PRICE_CHANGED }
+            notes: { type: string, maxLength: 2000 }
+            allow_negative_stock: { type: boolean, description: Confirms a NEGATIVE_STOCK_WARNING }
+            override_credit_limit: { type: boolean, description: Needs billing.credit.override }
+            send_to_counter: { type: boolean, description: Put the sale on the counter board as preparing }
+    InvoiceTotals:
+      type: object
+      required: [discount_total, subtotal, cgst_total, sgst_total, igst_total, cess_total, tax_total, round_off, grand_total]
+      properties:
+        discount_total: { type: string, description: Line discounts, already taken off the subtotal }
+        subtotal: { type: string, description: Sum of taxable values }
+        cgst_total: { type: string }
+        sgst_total: { type: string }
+        igst_total: { type: string }
+        cess_total: { type: string }
+        tax_total: { type: string }
+        round_off: { type: string }
+        grand_total: { type: string, description: subtotal + tax_total + round_off }
+    InvoiceLine:
+      type: object
+      required: [position, variant_id, sku, name, hsn_code, unit, qty, unit_price, standard_price, price_source,
+        price_source_ref_id, price_overridden, discount, returned_qty, tax_class_id, tax_rate, cess_rate, taxable_value, cgst, sgst, igst,
+        cess, tax_total, line_total]
+      properties:
+        position: { type: integer }
+        variant_id: { type: string, format: uuid }
+        sku: { type: string }
+        name: { type: string }
+        hsn_code: { type: [string, 'null'] }
+        unit:
+          type: object
+          required: [id, code]
+          properties:
+            id: { type: string, format: uuid }
+            code: { type: string }
+        qty: { type: string }
+        unit_price: { type: string, description: As charged (tax-inclusive or not, per pricing_tax_mode) }
+        standard_price: { type: string }
+        price_source: { type: string, enum: [customer_price, price_group, price_list, standard, manual] }
+        price_source_ref_id: { type: [string, 'null'], format: uuid }
+        price_overridden: { type: boolean }
+        discount: { type: string }
+        returned_qty: { type: string, description: Taken back through credit notes }
+        tax_class_id: { type: [string, 'null'], format: uuid }
+        tax_rate: { type: string }
+        cess_rate: { type: string }
+        taxable_value: { type: string }
+        cgst: { type: string }
+        sgst: { type: string }
+        igst: { type: string }
+        cess: { type: string }
+        tax_total: { type: string }
+        line_total: { type: string }
+    SaleQuote:
+      allOf:
+        - $ref: '#/components/schemas/InvoiceTotals'
+        - type: object
+          required: [doc_kind, invoice_date, pricing_tax_mode, place_of_supply_state, inter_state, declaration,
+            tax_rule_version, tax_validation_status, lines]
+          properties:
+            doc_kind: { type: string, enum: [tax_invoice, bill_of_supply] }
+            invoice_date: { type: string, format: date }
+            pricing_tax_mode: { type: string, enum: [inclusive, exclusive] }
+            place_of_supply_state: { type: string }
+            inter_state: { type: boolean }
+            declaration: { type: string, description: Composition declaration on a bill of supply }
+            tax_rule_version: { type: string }
+            tax_validation_status: { type: string }
+            lines: { type: array, items: { $ref: '#/components/schemas/InvoiceLine' } }
+    SaleQuoteEnvelope:
+      type: object
+      required: [success, data]
+      properties:
+        success: { type: boolean, const: true }
+        data: { $ref: '#/components/schemas/SaleQuote' }
+    Invoice:
+      allOf:
+        - $ref: '#/components/schemas/InvoiceTotals'
+        - type: object
+          required: [id, doc_kind, channel, number, status, business_entity_id, branch, customer, customer_name,
+            customer_phone, customer_gstin, invoice_date, due_date, supplier_gstin, supplier_state,
+            place_of_supply_state, inter_state, tax_rule_version, tax_validation_status, declaration,
+            pricing_tax_mode, amount_paid, amount_credited, amount_due, pos_session_id, counter_status, payment_status, notes,
+            created_by, finalised_at, created_at, version]
+          properties:
+            id: { type: string, format: uuid }
+            doc_kind: { type: string, enum: [tax_invoice, bill_of_supply] }
+            channel: { type: string, enum: [retail, bulk] }
+            number: { type: [string, 'null'], maxLength: 16, description: Null while a draft (R2) }
+            status: { type: string, enum: [draft, discarded, finalised, cancelled] }
+            business_entity_id: { type: string, format: uuid }
+            branch: { $ref: '#/components/schemas/StockBranchRef' }
+            customer: { oneOf: [{ $ref: '#/components/schemas/Ref' }, { type: 'null' }] }
+            customer_name: { type: string }
+            customer_phone: { type: [string, 'null'] }
+            customer_gstin: { type: [string, 'null'] }
+            invoice_date: { type: string, format: date }
+            due_date: { type: [string, 'null'], format: date }
+            supplier_gstin: { type: [string, 'null'] }
+            supplier_state: { type: string }
+            place_of_supply_state: { type: string }
+            inter_state: { type: boolean }
+            tax_rule_version: { type: string }
+            tax_validation_status: { type: string }
+            declaration: { type: string }
+            pricing_tax_mode: { type: string, enum: [inclusive, exclusive] }
+            amount_paid: { type: string }
+            amount_credited: { type: string, description: Credit notes applied to what was due }
+            amount_due: { type: string, description: grand_total − amount_paid − amount_credited }
+            pos_session_id: { type: [string, 'null'], format: uuid }
+            counter_status: { type: [string, 'null'], enum: [preparing, ready, handed_over, null] }
+            payment_status: { type: string, enum: [unpaid, partial, paid] }
+            notes: { type: string }
+            created_by: { $ref: '#/components/schemas/Ref' }
+            finalised_at: { type: [string, 'null'], format: date-time }
+            created_at: { type: string, format: date-time }
+            version: { type: integer }
+    InvoicePayment:
+      type: object
+      required: [payment_id, source, number, payment_mode, amount, tendered, change, reference, received_on]
+      properties:
+        payment_id: { type: string, format: uuid }
+        source: { type: string, enum: [pos_sale, receipt] }
+        number: { type: [string, 'null'], description: Receipt number; null for counter payments }
+        payment_mode: { $ref: '#/components/schemas/Ref' }
+        amount: { type: string, description: Amount applied to this invoice }
+        tendered: { type: [string, 'null'] }
+        change: { type: [string, 'null'] }
+        reference: { type: string }
+        received_on: { type: string, format: date }
+    InvoiceDetail:
+      allOf:
+        - $ref: '#/components/schemas/Invoice'
+        - type: object
+          required: [lines, payments, credit_notes]
+          properties:
+            lines: { type: array, items: { $ref: '#/components/schemas/InvoiceLine' } }
+            payments: { type: array, items: { $ref: '#/components/schemas/InvoicePayment' } }
+            credit_notes:
+              type: array
+              items:
+                type: object
+                required: [id, number, credit_date, grand_total, reason]
+                properties:
+                  id: { type: string, format: uuid }
+                  number: { type: string }
+                  credit_date: { type: string, format: date }
+                  grand_total: { type: string }
+                  reason: { type: string }
+    InvoiceDetailEnvelope:
+      type: object
+      required: [success, data]
+      properties:
+        success: { type: boolean, const: true }
+        data: { $ref: '#/components/schemas/InvoiceDetail' }
+    InvoicePageEnvelope:
+      type: object
+      required: [success, data, meta]
+      properties:
+        success: { type: boolean, const: true }
+        data: { type: array, items: { $ref: '#/components/schemas/Invoice' } }
+        meta: { $ref: '#/components/schemas/PageMeta' }
+    ReceiptInput:
+      type: object
+      required: [customer_id, branch_id, payment_mode_id, amount]
+      properties:
+        customer_id: { type: string, format: uuid }
+        branch_id: { type: string, format: uuid }
+        payment_mode_id: { type: string, format: uuid }
+        amount: { type: string, description: Decimal as a string, e.g. "12.50" }
+        received_on: { type: [string, 'null'], format: date, description: Default today in the branch's time zone; not in the future }
+        reference: { type: string, maxLength: 100 }
+        notes: { type: string, maxLength: 500 }
+        allocations:
+          type: array
+          maxItems: 100
+          items:
+            type: object
+            required: [invoice_id, amount]
+            properties:
+              invoice_id: { type: string, format: uuid }
+              amount: { type: string, description: Decimal as a string, e.g. "12.50" }
+    Payment:
+      type: object
+      required: [id, source, number, branch, customer, payment_mode, amount, tendered, received_on, reference, notes,
+        unallocated_amount, status, created_by, created_at]
+      properties:
+        id: { type: string, format: uuid }
+        source: { type: string, enum: [pos_sale, receipt] }
+        number: { type: [string, 'null'] }
+        branch: { $ref: '#/components/schemas/StockBranchRef' }
+        customer: { oneOf: [{ $ref: '#/components/schemas/Ref' }, { type: 'null' }] }
+        payment_mode: { $ref: '#/components/schemas/Ref' }
+        amount: { type: string }
+        tendered: { type: [string, 'null'] }
+        received_on: { type: string, format: date }
+        reference: { type: string }
+        notes: { type: string }
+        unallocated_amount: { type: string, description: Still on account as an advance }
+        status: { type: string, enum: [recorded, cancelled] }
+        created_by: { $ref: '#/components/schemas/Ref' }
+        created_at: { type: string, format: date-time }
+        allocations:
+          type: array
+          description: Present on a single payment
+          items:
+            type: object
+            required: [invoice, amount, created_at]
+            properties:
+              invoice: { $ref: '#/components/schemas/Ref' }
+              amount: { type: string }
+              created_at: { type: string, format: date-time }
+    PaymentEnvelope:
+      type: object
+      required: [success, data]
+      properties:
+        success: { type: boolean, const: true }
+        data: { $ref: '#/components/schemas/Payment' }
+    PaymentPageEnvelope:
+      type: object
+      required: [success, data, meta]
+      properties:
+        success: { type: boolean, const: true }
+        data: { type: array, items: { $ref: '#/components/schemas/Payment' } }
+        meta: { $ref: '#/components/schemas/PageMeta' }
+    InvoiceSummaryCount:
+      type: object
+      required: [count, amount_due]
+      properties:
+        count: { type: integer }
+        amount_due: { type: string }
+    CustomerAccount:
+      type: object
+      required: [customer, opening_balance, outstanding, credit_limit, credit_days, available_credit, group, open_invoices, overdue_invoices]
+      properties:
+        customer: { $ref: '#/components/schemas/Ref' }
+        opening_balance: { type: string }
+        outstanding: { type: string, description: Negative = advance held }
+        credit_limit: { type: [string, 'null'] }
+        credit_days: { type: [integer, 'null'] }
+        available_credit: { type: [string, 'null'] }
+        group:
+          oneOf:
+            - type: 'null'
+            - type: object
+              required: [id, name, credit_limit, credit_days, outstanding, available_credit]
+              properties:
+                id: { type: string, format: uuid }
+                name: { type: string }
+                credit_limit: { type: [string, 'null'] }
+                credit_days: { type: [integer, 'null'] }
+                outstanding: { type: string, description: Sum over the group's customers (A6) }
+                available_credit: { type: [string, 'null'] }
+        open_invoices: { $ref: '#/components/schemas/InvoiceSummaryCount' }
+        overdue_invoices: { $ref: '#/components/schemas/InvoiceSummaryCount' }
+    CustomerAccountEnvelope:
+      type: object
+      required: [success, data]
+      properties:
+        success: { type: boolean, const: true }
+        data: { $ref: '#/components/schemas/CustomerAccount' }
+    CustomerStatement:
+      type: object
+      required: [customer, from, to, opening_balance, entries, total_debit, total_credit, closing_balance]
+      properties:
+        customer: { $ref: '#/components/schemas/Ref' }
+        from: { type: string, format: date }
+        to: { type: string, format: date }
+        opening_balance: { type: string }
+        entries:
+          type: array
+          items:
+            type: object
+            required: [id, entry_date, doc_type, doc_id, doc_number, branch, debit, credit, balance]
+            properties:
+              id: { type: string, format: uuid }
+              entry_date: { type: string, format: date }
+              doc_type: { type: string, enum: [invoice, payment, credit_note, refund] }
+              doc_id: { type: string, format: uuid }
+              doc_number: { type: string }
+              branch: { $ref: '#/components/schemas/Ref' }
+              debit: { type: string }
+              credit: { type: string }
+              balance: { type: string, description: Running balance after this entry }
+        total_debit: { type: string }
+        total_credit: { type: string }
+        closing_balance: { type: string }
+    CustomerStatementEnvelope:
+      type: object
+      required: [success, data]
+      properties:
+        success: { type: boolean, const: true }
+        data: { $ref: '#/components/schemas/CustomerStatement' }
+    PosSession:
+      type: object
+      required: [id, branch, opened_by, opened_at, opening_float, status, closed_by, closed_at, expected_cash, counted_cash,
+        cash_difference, closing_note, version]
+      properties:
+        id: { type: string, format: uuid }
+        branch: { $ref: '#/components/schemas/StockBranchRef' }
+        opened_by: { $ref: '#/components/schemas/Ref' }
+        opened_at: { type: string, format: date-time }
+        opening_float: { type: string }
+        status: { type: string, enum: [open, closed] }
+        closed_by: { oneOf: [{ $ref: '#/components/schemas/Ref' }, { type: 'null' }] }
+        closed_at: { type: [string, 'null'], format: date-time }
+        expected_cash: { type: [string, 'null'] }
+        counted_cash: { type: [string, 'null'] }
+        cash_difference: { type: [string, 'null'], description: Counted − expected }
+        closing_note: { type: string }
+        version: { type: integer }
+    PosModeTotal:
+      type: object
+      required: [payment_mode, type, amount]
+      properties:
+        payment_mode: { $ref: '#/components/schemas/Ref' }
+        type: { type: string }
+        amount: { type: string }
+    PosSessionDetail:
+      allOf:
+        - $ref: '#/components/schemas/PosSession'
+        - type: object
+          required: [summary]
+          properties:
+            summary:
+              type: object
+              required: [sales_count, sales_total, discount_total, on_account_total, credit_notes_count, credit_notes_total,
+                takings, refunds, expected_cash]
+              properties:
+                sales_count: { type: integer }
+                sales_total: { type: string }
+                discount_total: { type: string }
+                on_account_total: { type: string }
+                credit_notes_count: { type: integer }
+                credit_notes_total: { type: string }
+                takings: { type: array, items: { $ref: '#/components/schemas/PosModeTotal' } }
+                refunds: { type: array, items: { $ref: '#/components/schemas/PosModeTotal' } }
+                expected_cash: { type: string, description: Opening float + cash taken − cash refunded }
+    PosSessionDetailEnvelope:
+      type: object
+      required: [success, data]
+      properties:
+        success: { type: boolean, const: true }
+        data: { $ref: '#/components/schemas/PosSessionDetail' }
+    PosSessionCurrentEnvelope:
+      type: object
+      required: [success, data]
+      properties:
+        success: { type: boolean, const: true }
+        data: { oneOf: [{ $ref: '#/components/schemas/PosSessionDetail' }, { type: 'null' }] }
+    PosSessionPageEnvelope:
+      type: object
+      required: [success, data, meta]
+      properties:
+        success: { type: boolean, const: true }
+        data: { type: array, items: { $ref: '#/components/schemas/PosSession' } }
+        meta: { $ref: '#/components/schemas/PageMeta' }
+    CounterTicket:
+      type: object
+      required: [invoice_id, number, customer_name, counter_status, grand_total, items, created_at, updated_at]
+      properties:
+        invoice_id: { type: string, format: uuid }
+        number: { type: string }
+        customer_name: { type: string }
+        counter_status: { type: string, enum: [preparing, ready, handed_over] }
+        grand_total: { type: string }
+        items: { type: integer }
+        created_at: { type: string, format: date-time }
+        updated_at: { type: string, format: date-time }
+    CounterTicketEnvelope:
+      type: object
+      required: [success, data]
+      properties:
+        success: { type: boolean, const: true }
+        data: { $ref: '#/components/schemas/CounterTicket' }
+    CounterTicketListEnvelope:
+      type: object
+      required: [success, data]
+      properties:
+        success: { type: boolean, const: true }
+        data: { type: array, items: { $ref: '#/components/schemas/CounterTicket' } }
+    CreditNoteInput:
+      type: object
+      required: [reason, lines]
+      properties:
+        reason: { type: string, minLength: 1, maxLength: 500 }
+        lines:
+          type: array
+          minItems: 1
+          maxItems: 200
+          items:
+            type: object
+            required: [position, qty]
+            properties:
+              position: { type: integer, description: The invoice line's position }
+              qty: { type: string }
+              restock: { type: boolean, default: true, description: false writes the goods off }
+        refunds:
+          type: array
+          maxItems: 10
+          items:
+            type: object
+            required: [payment_mode_id, amount]
+            properties:
+              payment_mode_id: { type: string, format: uuid }
+              amount: { type: string }
+              reference: { type: string, maxLength: 100 }
+    CreditNote:
+      type: object
+      required: [id, number, invoice, branch, customer, pos_session_id, credit_date, reason, subtotal, cgst_total, sgst_total,
+        igst_total, cess_total, tax_total, round_off, grand_total, applied_to_invoice, refunded, kept_on_account, created_by, created_at]
+      properties:
+        id: { type: string, format: uuid }
+        number: { type: string }
+        invoice: { $ref: '#/components/schemas/Ref' }
+        branch: { $ref: '#/components/schemas/StockBranchRef' }
+        customer: { oneOf: [{ $ref: '#/components/schemas/Ref' }, { type: 'null' }] }
+        pos_session_id: { type: [string, 'null'], format: uuid }
+        credit_date: { type: string, format: date }
+        reason: { type: string }
+        subtotal: { type: string }
+        cgst_total: { type: string }
+        sgst_total: { type: string }
+        igst_total: { type: string }
+        cess_total: { type: string }
+        tax_total: { type: string }
+        round_off: { type: string }
+        grand_total: { type: string, description: applied_to_invoice + refunded + kept_on_account }
+        applied_to_invoice: { type: string }
+        refunded: { type: string }
+        kept_on_account: { type: string }
+        created_by: { $ref: '#/components/schemas/Ref' }
+        created_at: { type: string, format: date-time }
+        lines:
+          type: array
+          description: Present on a single credit note
+          items:
+            type: object
+            required: [position, invoice_position, variant_id, sku, name, qty, restock, taxable_value, cgst, sgst, igst, cess, tax_total, line_total]
+            properties:
+              position: { type: integer }
+              invoice_position: { type: integer }
+              variant_id: { type: string, format: uuid }
+              sku: { type: string }
+              name: { type: string }
+              qty: { type: string }
+              restock: { type: boolean }
+              taxable_value: { type: string }
+              cgst: { type: string }
+              sgst: { type: string }
+              igst: { type: string }
+              cess: { type: string }
+              tax_total: { type: string }
+              line_total: { type: string }
+        refunds:
+          type: array
+          description: Present on a single credit note
+          items:
+            type: object
+            required: [payment_mode, amount, reference]
+            properties:
+              payment_mode: { $ref: '#/components/schemas/Ref' }
+              amount: { type: string }
+              reference: { type: string }
+    CreditNoteEnvelope:
+      type: object
+      required: [success, data]
+      properties:
+        success: { type: boolean, const: true }
+        data: { $ref: '#/components/schemas/CreditNote' }
+    CreditNotePageEnvelope:
+      type: object
+      required: [success, data, meta]
+      properties:
+        success: { type: boolean, const: true }
+        data: { type: array, items: { $ref: '#/components/schemas/CreditNote' } }
+        meta: { $ref: '#/components/schemas/PageMeta' }
     PageMeta:
       type: object
       required: [page, page_size, total, total_pages]
@@ -4015,3 +6113,189 @@ components:
         success: { type: boolean, const: true }
         data: { type: array, items: { $ref: '#/components/schemas/ExportJob' } }
         meta: { $ref: '#/components/schemas/PageMeta' }
+    TenantSettings:
+      type: object
+      required: [date_format, fy_start_month, enabled_modules, negative_stock_policy, pricing_tax_mode, round_off_step]
+      properties:
+        date_format: { type: string, enum: ['DD/MM/YYYY', 'MM/DD/YYYY', 'YYYY-MM-DD'] }
+        fy_start_month: { type: integer, minimum: 1, maximum: 12 }
+        enabled_modules: { type: array, items: { type: string, enum: [retail, bulk] } }
+        negative_stock_policy: { type: string, enum: [allow, warn, block], description: Whether stock may go below zero (A2); default warn }
+        pricing_tax_mode: { type: string, enum: [inclusive, exclusive], description: Whether selling prices include tax; default inclusive }
+        round_off_step: { type: [string, 'null'], enum: ['0.05', '0.50', '1.00', null], description: Invoice total rounding (A9); null = none; default 1.00 }
+    TenantPatch:
+      type: object
+      required: [version]
+      properties:
+        name: { type: string, minLength: 2, maxLength: 120 }
+        timezone: { type: string, description: IANA zone }
+        state: { type: [string, 'null'], maxLength: 80 }
+        city: { type: [string, 'null'], maxLength: 80 }
+        date_format: { type: string, enum: ['DD/MM/YYYY', 'MM/DD/YYYY', 'YYYY-MM-DD'] }
+        fy_start_month: { type: integer, minimum: 1, maximum: 12 }
+        enabled_modules: { type: array, items: { type: string, enum: [retail, bulk] } }
+        negative_stock_policy: { type: string, enum: [allow, warn, block] }
+        pricing_tax_mode: { type: string, enum: [inclusive, exclusive] }
+        round_off_step: { type: [string, 'null'], enum: ['0.05', '0.50', '1.00', null] }
+        version: { type: integer }
+    OnboardingStep:
+      type: object
+      required: [key, required, status, problem, draft, completed_at]
+      properties:
+        key: { type: string }
+        required: { type: boolean }
+        status: { type: string, enum: [pending, completed, skipped, action_required] }
+        problem: { type: [string, 'null'], description: Why an action_required step needs attention }
+        draft: { type: object, description: Autosaved form values; empty when none }
+        completed_at: { type: [string, 'null'], format: date-time }
+    OnboardingState:
+      type: object
+      required: [status, tenant_status, current_step, started_at, completed_at, steps]
+      properties:
+        status: { type: string, enum: [not_started, in_progress, action_required, completed] }
+        tenant_status: { type: string }
+        current_step: { type: [string, 'null'], description: 'Step key to resume at, "review" when only launching is left, null when done' }
+        started_at: { type: [string, 'null'], format: date-time }
+        completed_at: { type: [string, 'null'], format: date-time }
+        steps: { type: array, items: { $ref: '#/components/schemas/OnboardingStep' } }
+    OnboardingChecklist:
+      type: object
+      required: [dismissed, items]
+      properties:
+        dismissed: { type: boolean }
+        items:
+          type: array
+          items:
+            type: object
+            required: [key, title, done, path]
+            properties:
+              key: { type: string }
+              title: { type: string }
+              done: { type: boolean }
+              path: { type: string, description: Page relative to the management workspace }
+    OnboardingStateEnvelope:
+      type: object
+      required: [success, data]
+      properties:
+        success: { type: boolean, const: true }
+        data: { $ref: '#/components/schemas/OnboardingState' }
+    OnboardingStepEnvelope:
+      type: object
+      required: [success, data]
+      properties:
+        success: { type: boolean, const: true }
+        data: { $ref: '#/components/schemas/OnboardingStep' }
+    OnboardingChecklistEnvelope:
+      type: object
+      required: [success, data]
+      properties:
+        success: { type: boolean, const: true }
+        data: { $ref: '#/components/schemas/OnboardingChecklist' }
+    TeamRoleRef:
+      type: object
+      required: [id, key, name]
+      properties:
+        id: { type: string, format: uuid }
+        key: { type: string }
+        name: { type: string }
+    AccessInput:
+      type: object
+      required: [role_ids, all_branches, branch_ids]
+      properties:
+        role_ids: { type: array, items: { type: string, format: uuid }, minItems: 1, maxItems: 20 }
+        all_branches: { type: boolean, description: Always true with the owner role }
+        branch_ids: { type: array, items: { type: string, format: uuid }, maxItems: 500, description: Required (non-empty) unless all_branches }
+    Member:
+      type: object
+      required: [membership_id, user, status, is_owner, is_account_owner, is_you, roles, all_branches, branch_ids, joined_at, last_active_at, version]
+      properties:
+        membership_id: { type: string, format: uuid }
+        user:
+          type: object
+          required: [id, name, email]
+          properties:
+            id: { type: string, format: uuid }
+            name: { type: string }
+            email: { type: string }
+        status: { type: string, enum: [active, suspended, removed] }
+        is_owner: { type: boolean }
+        is_account_owner: { type: boolean, description: Owns the business account; cannot be changed here }
+        is_you: { type: boolean }
+        roles: { type: array, items: { $ref: '#/components/schemas/TeamRoleRef' } }
+        all_branches: { type: boolean }
+        branch_ids: { type: array, items: { type: string, format: uuid } }
+        joined_at: { type: string, format: date-time }
+        last_active_at: { type: [string, 'null'], format: date-time }
+        version: { type: integer, description: perms_version; send back when updating access }
+    MemberEnvelope:
+      type: object
+      required: [success, data]
+      properties:
+        success: { type: boolean, const: true }
+        data: { $ref: '#/components/schemas/Member' }
+    MemberListEnvelope:
+      type: object
+      required: [success, data]
+      properties:
+        success: { type: boolean, const: true }
+        data: { type: array, items: { $ref: '#/components/schemas/Member' } }
+    Invitation:
+      type: object
+      required: [id, email, status, roles, all_branches, branch_ids, expires_at, invited_by, send_count, last_sent_at, accepted_at, created_at]
+      properties:
+        id: { type: string, format: uuid }
+        email: { type: string }
+        status: { type: string, enum: [pending, accepted, revoked, expired] }
+        roles: { type: array, items: { $ref: '#/components/schemas/TeamRoleRef' } }
+        all_branches: { type: boolean }
+        branch_ids: { type: array, items: { type: string, format: uuid } }
+        expires_at: { type: string, format: date-time }
+        invited_by:
+          type: object
+          required: [id, name]
+          properties:
+            id: { type: string, format: uuid }
+            name: { type: string }
+        send_count: { type: integer }
+        last_sent_at: { type: string, format: date-time }
+        accepted_at: { type: [string, 'null'], format: date-time }
+        created_at: { type: string, format: date-time }
+    InvitationEnvelope:
+      type: object
+      required: [success, data]
+      properties:
+        success: { type: boolean, const: true }
+        data: { $ref: '#/components/schemas/Invitation' }
+    InvitationListEnvelope:
+      type: object
+      required: [success, data]
+      properties:
+        success: { type: boolean, const: true }
+        data: { type: array, items: { $ref: '#/components/schemas/Invitation' } }
+    InvitationTokenInput:
+      type: object
+      required: [token]
+      properties:
+        token: { type: string, maxLength: 100, description: 'From the emailed link /invite/{token}' }
+    InvitationPreview:
+      type: object
+      required: [business, invited_by, email_hint, roles, expires_at, account_exists]
+      properties:
+        business: { type: string }
+        invited_by: { type: string }
+        email_hint: { type: string, description: Masked invited address }
+        roles: { type: array, items: { type: string } }
+        expires_at: { type: string, format: date-time }
+        account_exists: { type: boolean, description: Sign in and join instead of creating an account }
+    InvitationPreviewEnvelope:
+      type: object
+      required: [success, data]
+      properties:
+        success: { type: boolean, const: true }
+        data: { $ref: '#/components/schemas/InvitationPreview' }
+    RoleEnvelope:
+      type: object
+      required: [success, data]
+      properties:
+        success: { type: boolean, const: true }
+        data: { $ref: '#/components/schemas/Role' }

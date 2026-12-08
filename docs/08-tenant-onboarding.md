@@ -51,6 +51,8 @@ Idempotency rules
 ### Gating
 `RequireOnboarded` guard: while tenant status is `onboarding`, all workspace routes redirect to the wizard. API side: business endpoints return `409 ONBOARDING_INCOMPLETE` for an onboarding tenant except onboarding, master-data (used by steps 5–6), team and settings endpoints.
 
+**As built (Phase 4C):** gating is in the web app only. While the tenant is `onboarding`, people with `tenant.settings.manage` are sent from the dashboard to `/t/:slug/onboarding`; other workspace pages stay reachable (the wizard links to them for products and customers) under a "Continue setup" banner. Everyone else sees a "setup in progress" page. The server-side `ONBOARDING_INCOMPLETE` gate is not built yet. The wizard has 8 steps: `business_profile`, `entities_tax`, `branches`, `modules`, `products`, `customers`, `team`, `preferences`, then review and launch; printing and notification steps arrive with those modules.
+
 ### Imports (steps 5–6)
 `GET /imports/templates/{kind}` (xlsx) → upload file → `POST /imports {kind, file_id}` → worker parses and validates rows into `import_rows` → `GET /imports/{id}` shows preview + row errors → `POST /imports/{id}/commit {mode: skip_duplicates | update_existing}` → worker inserts in batches of 500 inside tx; job is resumable and re-commit is a no-op. Max 10,000 rows per file in V1.
 
@@ -64,6 +66,11 @@ Idempotency rules
   - Accountant: invoices, receive payment, outstanding, reports.
   - Delivery: My Deliveries, proof, COD.
   - Inventory Manager: stock, adjustments, transfers, low stock.
+
+**As built (Phase 4E):**
+- **Checklist:** items come from real records: products, customers, a second active member, price lists, plus a "fix" item for each `action_required` step. Payment modes and printers join when those modules exist. Shown on the management dashboard to holders of `tenant.settings.manage` once the business is active, until everything is done or it is hidden (`POST /onboarding/checklist/dismiss`).
+- **Welcome:** a card on the first visit to each workspace (per user and tenant) offering the tour; "Not now" counts as dismissed.
+- **Tours:** `web/src/modules/tours`. Two tours so far: `management_basics` and `workspace_basics` (Retail/Bulk). Steps are dropped when the user lacks the step's permission or the anchor isn't on screen (e.g. no business switcher for someone in one business). Outcomes are stored in `user_tours` as `completed` (reached the last step) or `dismissed` through `GET /me/tours` and `PUT /me/tours/{tour_key}`; "Take a tour" in the account menu replays it. Role tours for POS, orders, deliveries and stock come with those modules.
 
 ## Platform monitoring
 Platform admin tenant directory shows onboarding status, current step, last activity. "Stuck" = `in_progress` and no step update for 72h; "inactive" = active tenant with no login for 14 days. Filterable lists only — no access to tenant business data.
