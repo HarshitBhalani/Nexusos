@@ -40,6 +40,11 @@ export function isWorkspace(value: string | undefined): value is Workspace {
   return value !== undefined && (WORKSPACES as readonly string[]).includes(value);
 }
 
+/** Workspaces the business has turned on. Management is always available. */
+export function availableWorkspaces(enabledModules: readonly string[]): Workspace[] {
+  return WORKSPACES.filter((key) => key === 'management' || enabledModules.includes(key));
+}
+
 export function workspaceHomePath(tenantSlug: string, workspace: Workspace): string {
   return `/t/${tenantSlug}/${workspace}/dashboard`;
 }

@@ -9,6 +9,8 @@ import { UserMenu } from '@/components/navigation/UserMenu';
 import { WorkspaceSwitcher } from '@/components/navigation/WorkspaceSwitcher';
 import { workspaceHomePath } from '@/constants/workspaces';
 import { useWorkspaceParams } from '@/hooks/useWorkspaceParams';
+import { SetupBanner } from '@/modules/onboarding';
+import { TourHost } from '@/modules/tours';
 import { useUiStore } from '@/stores/uiStore';
 import styles from './AppShell.module.css';
 
@@ -28,6 +30,7 @@ function Brand({ compact }: { compact: boolean }) {
 
 /** Main application frame: header, workspace sidebar (drawer on mobile), breadcrumbs and page outlet. */
 export function AppShell() {
+  const { tenantSlug } = useWorkspaceParams();
   const screens = Grid.useBreakpoint();
   const isMobile = screens.lg !== true;
   const collapsed = useUiStore((state) => state.siderCollapsed);
@@ -51,7 +54,7 @@ export function AppShell() {
           <div className={styles.siderBrand}>
             <Brand compact={collapsed} />
           </div>
-          <nav aria-label="Main navigation">
+          <nav aria-label="Main navigation" data-tour="nav">
             <SideNav collapsed={collapsed} />
           </nav>
         </Layout.Sider>
@@ -98,24 +101,32 @@ export function AppShell() {
               />
             )}
             {isMobile && <Brand compact />}
-            <TenantSwitcher />
-            <WorkspaceSwitcher />
+            <span data-tour="tenant-switcher">
+              <TenantSwitcher />
+            </span>
+            <span data-tour="workspace-switcher">
+              <WorkspaceSwitcher />
+            </span>
           </Flex>
           <Flex align="center" gap={12}>
             <ThemeSwitcher />
-            <UserMenu />
+            <span data-tour="user-menu">
+              <UserMenu />
+            </span>
           </Flex>
         </Layout.Header>
         <Layout.Content id="main-content" className={styles.content} tabIndex={-1}>
           <div className={styles.breadcrumbs}>
             <Breadcrumbs />
           </div>
+          <SetupBanner tenantSlug={tenantSlug} />
           <Outlet />
         </Layout.Content>
         <Layout.Footer className={styles.footer}>
           <Typography.Text type="secondary">NexusOS</Typography.Text>
         </Layout.Footer>
       </Layout>
+      <TourHost />
     </Layout>
   );
 }

@@ -61,6 +61,10 @@ export const myPermissionsSchema = z.object({
   is_owner: z.boolean(),
   all_branches: z.boolean(),
   branch_ids: z.array(z.string()),
+  /** Read here (not from the session) so a launch shows up without signing in again. */
+  tenant_status: tenantStatusSchema,
+  /** Workspaces besides management; everyone needs this, not only settings viewers. */
+  enabled_modules: z.array(z.string()),
 });
 export type MyPermissions = z.infer<typeof myPermissionsSchema>;
 
@@ -73,3 +77,14 @@ export const sessionSchema = z.object({
   current: z.boolean(),
 });
 export type Session = z.infer<typeof sessionSchema>;
+
+/** POST /invitations/preview: what the invite page shows before accepting. */
+export const invitationPreviewSchema = z.object({
+  business: z.string(),
+  invited_by: z.string(),
+  email_hint: z.string(),
+  roles: z.array(z.string()),
+  expires_at: z.string(),
+  account_exists: z.boolean(),
+});
+export type InvitationPreview = z.infer<typeof invitationPreviewSchema>;

@@ -1,8 +1,23 @@
-import { CheckOutlined } from '@ant-design/icons';
-import { useQuery } from '@tanstack/react-query';
-import { Card, Flex, Table, Tag, Tooltip, Typography, type TableColumnsType } from 'antd';
-import { useMemo } from 'react';
+import { CheckOutlined, PlusOutlined } from '@ant-design/icons';
+import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
+import {
+  App,
+  Button,
+  Card,
+  Flex,
+  Popconfirm,
+  Space,
+  Table,
+  Tag,
+  Tooltip,
+  Typography,
+  type TableColumnsType,
+} from 'antd';
+import { useMemo, useState } from 'react';
+import { Can } from '@/components/access/Can';
 import { ApiErrorState } from '@/components/feedback/ApiErrorState';
+import { usePermission } from '@/hooks/usePermission';
+import { RoleEditorModal, describeTeamError, teamApi } from '@/modules/team';
 import {
   permissionCatalogueQueryKey,
   rolesQueryKey,
@@ -38,8 +53,94 @@ function grants(role: Role, key: string): boolean {
   return role.is_owner || role.permissions.includes(key);
 }
 
-/** Read-only matrix of roles against the permission catalogue. */
+const ROLE_MANAGE = 'team.role.manage';
+
+/** Roles with edit and delete (for holders of team.role.manage). */
+function RoleList({ roles, onEdit }: { roles: Role[]; onEdit: (role: Role) => void }) {
+  const { message } = App.useApp();
+  const queryClient = useQueryClient();
+  const remove = useMutation({
+    mutationFn: (role: Role) => teamApi.deleteRole(role.id),
+    onSuccess: async () => {
+      void message.success('Role deleted.');
+      await queryClient.invalidateQueries({ queryKey: rolesQueryKey });
+    },
+    onError: (error) => {
+      void message.error(describeTeamError(error));
+    },
+  });
+  return (
+    <Table<Role>
+      rowKey="id"
+      dataSource={roles}
+      pagination={false}
+      size="small"
+      scroll={{ x: 'max-content' }}
+      columns={[
+        {
+          title: 'Role',
+          key: 'name',
+          render: (_value, role) => (
+            <Flex vertical>
+              <Space size={4} wrap>
+                <strong>{role.name}</strong>
+                {role.is_owner && <Tag color="purple">Full access</Tag>}
+                {role.is_system && !role.is_owner && <Tag>Built-in</Tag>}
+              </Space>
+              {role.description !== '' && (
+                <Typography.Text type="secondary">{role.description}</Typography.Text>
+              )}
+            </Flex>
+          ),
+        },
+        {
+          title: 'Permissions',
+          key: 'count',
+          render: (_value, role) => (role.is_owner ? 'All' : String(role.permissions.length)),
+        },
+        {
+          title: <span className="nx-sr-only">Actions</span>,
+          key: 'actions',
+          render: (_value, role) =>
+            role.is_owner ? null : (
+              <Space size={4}>
+                <Button
+                  size="small"
+                  aria-label={`Edit ${role.name}`}
+                  onClick={() => {
+                    onEdit(role);
+                  }}
+                >
+                  Edit
+                </Button>
+                {!role.is_system && (
+                  <Popconfirm
+                    title={`Delete the ${role.name} role?`}
+                    okText="Delete"
+                    okButtonProps={{ danger: true }}
+                    onConfirm={() => {
+                      remove.mutate(role);
+                    }}
+                  >
+                    <Button size="small" danger aria-label={`Delete ${role.name}`}>
+                      Delete
+                    </Button>
+                  </Popconfirm>
+                )}
+              </Space>
+            ),
+        },
+      ]}
+    />
+  );
+}
+
+type Editing = { role: Role | null } | null;
+
+/** Roles: manage custom roles, and a matrix of every role against the permission catalogue. */
 export function RolesPage() {
+  const canManage = usePermission(ROLE_MANAGE);
+  const [editing, setEditing] = useState<Editing>(null);
   const roles = useQuery({ queryKey: rolesQueryKey, queryFn: tenantApi.roles });
   const catalogue = useQuery({
     queryKey: permissionCatalogueQueryKey,
@@ -107,7 +208,38 @@ export function RolesPage() {
       <SettingsPageHeader
         title="Roles"
         description="What each role can do. Owners always hold every permission."
+        actions={
+          <Can permission={ROLE_MANAGE}>
+            <Button
+              type="primary"
+              icon={<PlusOutlined />}
+              onClick={() => {
+                setEditing({ role: null });
+              }}
+            >
+              New role
+            </Button>
+          </Can>
+        }
       />
+      {canManage && roles.data !== undefined && (
+        <Card title="Manage roles" style={{ marginBottom: 16 }}>
+          <RoleList
+            roles={roles.data}
+            onEdit={(role) => {
+              setEditing({ role });
+            }}
+          />
+        </Card>
+      )}
+      {editing !== null && (
+        <RoleEditorModal
+          role={editing.role}
+          onClose={() => {
+            setEditing(null);
+          }}
+        />
+      )}
       <Card>
         {error !== null ? (
           <ApiErrorState

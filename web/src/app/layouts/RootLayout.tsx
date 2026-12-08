@@ -1,5 +1,5 @@
 import { useQueryClient } from '@tanstack/react-query';
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { Outlet } from 'react-router';
 import { ApiErrorState } from '@/components/feedback/ApiErrorState';
 import { FullPageLoader } from '@/components/feedback/FullPageLoader';
@@ -52,11 +52,15 @@ export function RootLayout() {
   const queryClient = useQueryClient();
   const { error, retry } = useSessionRestore();
 
-  // Nothing cached for one user may be shown to the next.
+  // Nothing cached for one user may be shown to the next. Only a real sign-out clears the
+  // cache: starting signed out has nothing to hide, and clearing then would drop queries that
+  // public pages (e.g. an invitation) have just started.
+  const previousStatus = useRef(status);
   useEffect(() => {
-    if (status === 'signedOut') {
+    if (status === 'signedOut' && previousStatus.current === 'authenticated') {
       queryClient.clear();
     }
+    previousStatus.current = status;
   }, [status, queryClient]);
 
   let content = <Outlet />;

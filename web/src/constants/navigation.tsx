@@ -37,6 +37,7 @@ export const SETTINGS_PAGES = [
     path: 'settings/business-entities',
     permission: 'org.entity.view',
   },
+  { key: 'settings/team', label: 'Team', path: 'settings/team', permission: 'team.member.view' },
   { key: 'settings/roles', label: 'Roles', path: 'settings/roles', permission: 'team.role.view' },
 ] as const satisfies readonly NavItem[];
 

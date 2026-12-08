@@ -18,6 +18,8 @@ interface AuthState {
   signOutReason: SignOutReason | null;
   setSession: (session: AuthSession) => void;
   signOut: (reason: SignOutReason) => void;
+  /** Records a status change of the active tenant (e.g. after launching it). */
+  setTenantStatus: (status: TenantSummary['status']) => void;
 }
 
 const EMPTY = {
@@ -48,6 +50,20 @@ export const useAuthStore = create<AuthState>()((set) => ({
   },
   signOut: (reason) => {
     set({ status: 'signedOut', ...EMPTY, memberships: [], signOutReason: reason });
+  },
+  setTenantStatus: (status) => {
+    set((state) => {
+      if (state.tenant === null) {
+        return {};
+      }
+      const id = state.tenant.id;
+      return {
+        tenant: { ...state.tenant, status },
+        memberships: state.memberships.map((m) =>
+          m.tenant.id === id ? { ...m, tenant: { ...m.tenant, status } } : m,
+        ),
+      };
+    });
   },
 }));
 

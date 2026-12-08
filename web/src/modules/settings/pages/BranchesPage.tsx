@@ -91,14 +91,18 @@ function toInput(values: BranchFormValues): BranchInput {
   };
 }
 
-function BranchFormModal({
+/** Create or edit a branch. Also used by the onboarding wizard. */
+export function BranchFormModal({
   branch,
   entities,
   onClose,
+  makeDefault = false,
 }: {
   branch: Branch | null;
   entities: BusinessEntity[] | undefined;
   onClose: () => void;
+  /** Start a new branch as the default (the first branch). */
+  makeDefault?: boolean;
 }) {
   const [form] = Form.useForm<BranchFormValues>();
   const { message } = App.useApp();
@@ -134,7 +138,7 @@ function BranchFormModal({
     branch === null
       ? {
           timezone: DEFAULT_TIMEZONE,
-          is_default: false,
+          is_default: makeDefault,
           business_entity_id:
             entities?.find((entity) => entity.is_default)?.id ?? entities?.[0]?.id,
         }

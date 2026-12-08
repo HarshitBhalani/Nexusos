@@ -69,12 +69,16 @@ function toInput(values: EntityFormValues): BusinessEntityInput {
   };
 }
 
-function EntityFormModal({
+/** Create or edit a business entity. Also used by the onboarding wizard. */
+export function EntityFormModal({
   entity,
   onClose,
+  makeDefault = false,
 }: {
   entity: BusinessEntity | null;
   onClose: () => void;
+  /** Start a new entity as the default (the first entity). */
+  makeDefault?: boolean;
 }) {
   const [form] = Form.useForm<EntityFormValues>();
   const { message } = App.useApp();
@@ -108,7 +112,7 @@ function EntityFormModal({
 
   const initialValues: Partial<EntityFormValues> =
     entity === null
-      ? { tax_regime: 'gst_regular', is_default: false }
+      ? { tax_regime: 'gst_regular', is_default: makeDefault }
       : {
           legal_name: entity.legal_name,
           tax_regime: entity.tax_regime,

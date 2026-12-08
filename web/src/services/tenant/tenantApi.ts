@@ -1,5 +1,6 @@
 import { z } from 'zod';
 import { apiGet, apiSend } from '@/services/api';
+import { tenantStatusSchema } from '@/services/auth/schemas';
 
 /** Schemas and calls for /business-entities, /branches, /roles and /permissions/catalogue. */
 
@@ -83,6 +84,7 @@ export const roleSchema = z.object({
   is_system: z.boolean(),
   is_owner: z.boolean(),
   permissions: z.array(z.string()),
+  version: z.number().int(),
 });
 export type Role = z.infer<typeof roleSchema>;
 
@@ -95,9 +97,52 @@ export const permissionDefinitionSchema = z.object({
 });
 export type PermissionDefinition = z.infer<typeof permissionDefinitionSchema>;
 
+/** Optional workspaces a business can turn on; management is always available. */
+export const MODULE_KEYS = ['retail', 'bulk'] as const;
+export type ModuleKey = (typeof MODULE_KEYS)[number];
+
+export const DATE_FORMATS = ['DD/MM/YYYY', 'MM/DD/YYYY', 'YYYY-MM-DD'] as const;
+export type DateFormat = (typeof DATE_FORMATS)[number];
+
+export const tenantDetailSchema = z.object({
+  id: z.string(),
+  name: z.string(),
+  slug: z.string(),
+  status: tenantStatusSchema,
+  country: z.string(),
+  currency: z.string(),
+  timezone: z.string(),
+  state: z.string().nullable(),
+  city: z.string().nullable(),
+  created_at: z.string(),
+  settings: z.object({
+    date_format: z.string(),
+    fy_start_month: z.number().int(),
+    enabled_modules: z.array(z.string()),
+  }),
+  version: z.number().int(),
+});
+export type TenantDetail = z.infer<typeof tenantDetailSchema>;
+
+/** PATCH /tenant: omitted fields are unchanged; `null` clears state or city. */
+export interface TenantPatch {
+  name?: string | undefined;
+  timezone?: string | undefined;
+  state?: string | null | undefined;
+  city?: string | null | undefined;
+  date_format?: string | undefined;
+  fy_start_month?: number | undefined;
+  enabled_modules?: string[] | undefined;
+  version: number;
+}
+
 const id = (value: string) => encodeURIComponent(value);
 
 export const tenantApi = {
+  tenant: (): Promise<TenantDetail> => apiGet('/api/v1/tenant', tenantDetailSchema),
+  updateTenant: (input: TenantPatch): Promise<TenantDetail> =>
+    apiSend('PATCH', '/api/v1/tenant', input, tenantDetailSchema),
+
   businessEntities: (): Promise<BusinessEntity[]> =>
     apiGet('/api/v1/business-entities', z.array(businessEntitySchema)),
   createBusinessEntity: (input: BusinessEntityInput): Promise<BusinessEntity> =>
@@ -121,6 +166,7 @@ export const tenantApi = {
     apiGet('/api/v1/permissions/catalogue', z.array(permissionDefinitionSchema)),
 };
 
+export const tenantQueryKey = ['tenant', 'detail'] as const;
 export const branchesQueryKey = ['tenant', 'branches'] as const;
 export const businessEntitiesQueryKey = ['tenant', 'business-entities'] as const;
 export const rolesQueryKey = ['access', 'roles'] as const;

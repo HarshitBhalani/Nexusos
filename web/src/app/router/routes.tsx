@@ -26,6 +26,9 @@ import { LoginPage } from '@/modules/auth/pages/LoginPage';
 import { RegisterPage } from '@/modules/auth/pages/RegisterPage';
 import { ResetPasswordPage } from '@/modules/auth/pages/ResetPasswordPage';
 import { VerifyRegistrationPage } from '@/modules/auth/pages/VerifyRegistrationPage';
+import { InvitationPage } from '@/modules/auth/pages/InvitationPage';
+import { OnboardingPage } from '@/modules/onboarding';
+import { TeamPage } from '@/modules/team';
 import { ErrorCodePage, NotFoundPage } from '@/modules/errors/pages/ErrorCodePage';
 import { BranchesPage } from '@/modules/settings/pages/BranchesPage';
 import { BusinessEntitiesPage } from '@/modules/settings/pages/BusinessEntitiesPage';
@@ -39,7 +42,7 @@ import { HomeRedirect } from '../guards/HomeRedirect';
 import { RequireAuth } from '../guards/RequireAuth';
 import { requireWorkspace } from '../guards/requireWorkspace';
 import { TenantGate } from '../guards/TenantGate';
-import { AppShell } from '../layouts/AppShell';
+import { WorkspaceGate } from '../guards/WorkspaceGate';
 import { RootLayout } from '../layouts/RootLayout';
 import type { RouteHandle } from './routeHandle';
 
@@ -130,6 +133,7 @@ const SETTINGS_COMPONENTS: Readonly<Record<SettingsPageKey, ComponentType>> = {
   'settings/branches': BranchesPage,
   'settings/business-entities': BusinessEntitiesPage,
   'settings/roles': RolesPage,
+  'settings/team': TeamPage,
 };
 
 /** Settings routes come from SETTINGS_PAGES, so the sidebar and the page gate share one permission. */
@@ -158,6 +162,8 @@ export const appRoutes: RouteObject[] = [
     errorElement: <RouteErrorBoundary />,
     children: [
       { path: 'error/:code', element: <ErrorCodePage /> },
+      // Works signed in or out, so it sits outside the auth-page layout.
+      { path: 'invite/:token', element: <InvitationPage /> },
       {
         element: <AuthLayout />,
         children: [
@@ -178,9 +184,17 @@ export const appRoutes: RouteObject[] = [
             children: [
               { index: true, element: <Navigate to="management/dashboard" replace /> },
               {
+                path: 'onboarding',
+                element: (
+                  <RequirePermission permission="tenant.settings.manage">
+                    <OnboardingPage />
+                  </RequirePermission>
+                ),
+              },
+              {
                 path: ':workspace',
                 loader: requireWorkspace,
-                element: <AppShell />,
+                element: <WorkspaceGate />,
                 handle: workspaceHandle,
                 children: [
                   {

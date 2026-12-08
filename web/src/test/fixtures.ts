@@ -47,6 +47,18 @@ export function authSession(overrides: Partial<AuthSession> = {}): AuthSession {
   };
 }
 
-export function permissions(keys: string[], isOwner = false): MyPermissions {
-  return { permissions: keys, is_owner: isOwner, all_branches: true, branch_ids: [] };
+export function permissions(
+  keys: string[],
+  isOwner = false,
+  overrides: Partial<MyPermissions> = {},
+): MyPermissions {
+  return {
+    permissions: keys,
+    is_owner: isOwner,
+    all_branches: true,
+    branch_ids: [],
+    tenant_status: 'active',
+    enabled_modules: ['retail', 'bulk'],
+    ...overrides,
+  };
 }

@@ -1,7 +1,14 @@
-import { KeyOutlined, LaptopOutlined, LogoutOutlined, UserOutlined } from '@ant-design/icons';
+import {
+  CompassOutlined,
+  KeyOutlined,
+  LaptopOutlined,
+  LogoutOutlined,
+  UserOutlined,
+} from '@ant-design/icons';
 import { Avatar, Button, Dropdown, Grid, type MenuProps } from 'antd';
 import { useNavigate } from 'react-router';
 import { useWorkspaceParams } from '@/hooks/useWorkspaceParams';
+import { tourKeyFor, useTourStore } from '@/modules/tours';
 import { signOut } from '@/services/auth/session';
 import { useAuthStore } from '@/stores/authStore';
 
@@ -14,11 +21,11 @@ function initials(name: string): string {
     .slice(0, 2);
 }
 
-/** Account menu: sessions, change password, sign out. */
+/** Account menu: guided tour, sessions, change password, sign out. */
 export function UserMenu() {
   const navigate = useNavigate();
   const screens = Grid.useBreakpoint();
-  const { tenantSlug } = useWorkspaceParams();
+  const { tenantSlug, workspace } = useWorkspaceParams();
   const user = useAuthStore((state) => state.user);
   if (user === null) {
     return null;
@@ -31,6 +38,7 @@ export function UserMenu() {
       type: 'group',
       label: user.email,
     },
+    { key: 'tour', icon: <CompassOutlined />, label: 'Take a tour' },
     { key: 'sessions', icon: <LaptopOutlined />, label: 'Sessions' },
     { key: 'password', icon: <KeyOutlined />, label: 'Change password' },
     { type: 'divider' },
@@ -38,7 +46,9 @@ export function UserMenu() {
   ];
 
   const onClick: MenuProps['onClick'] = ({ key }) => {
-    if (key === 'sessions' || key === 'password') {
+    if (key === 'tour') {
+      useTourStore.getState().start(tourKeyFor(workspace));
+    } else if (key === 'sessions' || key === 'password') {
       void navigate(`${settings}/${key}`);
     } else if (key === 'sign-out') {
       // POST /auth/logout, then clear state; RequireAuth sends the user to /login.

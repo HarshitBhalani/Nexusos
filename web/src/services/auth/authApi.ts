@@ -2,11 +2,13 @@ import { z } from 'zod';
 import { apiGet, apiSend, apiSendNoContent, type ApiRequestConfig } from '@/services/api';
 import {
   authSessionSchema,
+  invitationPreviewSchema,
   myPermissionsSchema,
   preferencesSchema,
   registrationSchema,
   sessionSchema,
   type AuthSession,
+  type InvitationPreview,
   type MyPermissions,
   type Preferences,
   type Registration,
@@ -83,6 +85,27 @@ export const authApi = {
       { email, code, new_password: newPassword },
       PUBLIC,
     ),
+};
+
+/**
+ * Team invitations, invitee side. The emailed token goes in the body, never the API URL, so it
+ * stays out of server logs.
+ */
+export const invitationApi = {
+  preview: (token: string): Promise<InvitationPreview> =>
+    apiSend('POST', '/api/v1/invitations/preview', { token }, invitationPreviewSchema, PUBLIC),
+  /** New account from the invitation; the response sets the refresh cookie (signed in). */
+  accept: (token: string, name: string, password: string): Promise<AuthSession> =>
+    apiSend(
+      'POST',
+      '/api/v1/invitations/accept',
+      { token, name, password },
+      authSessionSchema,
+      PUBLIC,
+    ),
+  /** The signed-in user joins; the session switches to the business. */
+  join: (token: string): Promise<AuthSession> =>
+    apiSend('POST', '/api/v1/invitations/join', { token }, authSessionSchema),
 };
 
 export const meApi = {

@@ -2,9 +2,14 @@ import { Card, Col, Row, Typography } from 'antd';
 import { Link } from 'react-router';
 import { WORKSPACE_INFO } from '@/constants/workspaces';
 import { useWorkspaceParams } from '@/hooks/useWorkspaceParams';
+import { SetupChecklist } from '@/modules/onboarding';
 import { SystemInfoCard } from '@/modules/system/components/SystemInfoCard';
+import { WelcomeCard } from '@/modules/tours';
 
-/** Workspace home. Shows what the workspace is for and the live API status. */
+/**
+ * Workspace home: a first-visit welcome with the guided tour, the setup checklist (management),
+ * what the workspace is for and the live API status.
+ */
 export function WorkspaceOverviewPage() {
   const { tenantSlug, workspace } = useWorkspaceParams();
   const info = WORKSPACE_INFO[workspace];
@@ -13,6 +18,8 @@ export function WorkspaceOverviewPage() {
     <>
       <Typography.Title level={2}>{info.label} workspace</Typography.Title>
       <Typography.Paragraph type="secondary">{info.summary}</Typography.Paragraph>
+      <WelcomeCard workspace={workspace} />
+      {workspace === 'management' && <SetupChecklist tenantSlug={tenantSlug} />}
       <Row gutter={[16, 16]}>
         <Col xs={24} lg={12}>
           <Card title="Planned for this workspace">
