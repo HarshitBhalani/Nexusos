@@ -723,6 +723,19 @@ func (s *Service) Update(ctx context.Context, id uuid.UUID, in Patch, c Caller) 
 		if err := f.Err(); err != nil {
 			return err
 		}
+		// The opening balance is the start of the customer's account; once
+		// sales or payments are posted against it, it can't change (C1).
+		if in.OpeningBalance.Set && !cf.opening.Equal(toFields(before).opening) {
+			var posted bool
+			if err := tx.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM ledger_entries WHERE customer_id = $1)`, id).
+				Scan(&posted); err != nil {
+				return err
+			}
+			if posted {
+				return apperr.Conflict("OPENING_BALANCE_LOCKED",
+					"This customer already has sales or payments, so the opening balance can't change.")
+			}
+		}
 
 		// Credit terms and opening balances of an approved customer are
 		// controlled by approvers; others may only propose them while the

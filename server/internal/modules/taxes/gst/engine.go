@@ -313,28 +313,63 @@ func Compute(rs RuleSet, f Facts, lines []Line) (Result, error) {
 	}
 	res := Result{Decision: d, Lines: make([]LineResult, len(lines)), TotalTax: decimal.Zero}
 	for i, l := range lines {
-		lr := LineResult{Key: l.Key, TaxableValue: l.TaxableValue, Components: []Component{}, TotalTax: decimal.Zero}
-		if d.ChargeTax {
-			if d.InterState {
-				lr.Components = append(lr.Components, Component{Kind: "igst", Rate: l.Rate, Amount: taxOn(l.TaxableValue, l.Rate)})
-			} else {
-				half := l.Rate.Div(two)
-				amt := taxOn(l.TaxableValue, half)
-				lr.Components = append(lr.Components,
-					Component{Kind: "cgst", Rate: half, Amount: amt},
-					Component{Kind: "sgst", Rate: half, Amount: amt})
-			}
-			if l.CessRate.IsPositive() {
-				lr.Components = append(lr.Components, Component{Kind: "cess", Rate: l.CessRate, Amount: taxOn(l.TaxableValue, l.CessRate)})
-			}
-		}
-		for _, c := range lr.Components {
-			lr.TotalTax = lr.TotalTax.Add(c.Amount)
-		}
+		lr := LineTax(d, l)
 		res.TotalTax = res.TotalTax.Add(lr.TotalTax)
 		res.Lines[i] = lr
 	}
 	return res, nil
+}
+
+// LineTax computes one line's tax under a decision (A9: each component is
+// rounded to 2 decimals, half-up). Inputs are assumed valid (see Compute).
+func LineTax(d Decision, l Line) LineResult {
+	lr := LineResult{Key: l.Key, TaxableValue: l.TaxableValue, Components: []Component{}, TotalTax: decimal.Zero}
+	if d.ChargeTax {
+		if d.InterState {
+			lr.Components = append(lr.Components, Component{Kind: "igst", Rate: l.Rate, Amount: taxOn(l.TaxableValue, l.Rate)})
+		} else {
+			half := l.Rate.Div(two)
+			amt := taxOn(l.TaxableValue, half)
+			lr.Components = append(lr.Components,
+				Component{Kind: "cgst", Rate: half, Amount: amt},
+				Component{Kind: "sgst", Rate: half, Amount: amt})
+		}
+		if l.CessRate.IsPositive() {
+			lr.Components = append(lr.Components, Component{Kind: "cess", Rate: l.CessRate, Amount: taxOn(l.TaxableValue, l.CessRate)})
+		}
+	}
+	for _, c := range lr.Components {
+		lr.TotalTax = lr.TotalTax.Add(c.Amount)
+	}
+	return lr
+}
+
+// InclusiveTaxable splits a tax-inclusive amount (2 decimals) into its
+// taxable value, so that taxable value + LineTax equals gross whenever any
+// 2-decimal taxable value achieves it. Per-component rounding can make an
+// exact split impossible (e.g. 100.01 at 18% intra-state); then the closest
+// taxable value is returned and the line total differs from gross by a paisa,
+// which the caller shows as the line total.
+func InclusiveTaxable(d Decision, gross, rate, cess decimal.Decimal) decimal.Decimal {
+	if !d.ChargeTax {
+		return gross
+	}
+	divisor := hundred.Add(rate).Add(cess)
+	base := gross.Mul(hundred).Div(divisor).Round(2)
+	best, bestGap := base, decimal.NewFromInt(-1)
+	cent := decimal.New(1, -2)
+	for step := int64(-3); step <= 3; step++ {
+		taxable := base.Add(cent.Mul(decimal.NewFromInt(step)))
+		if taxable.IsNegative() {
+			continue
+		}
+		lr := LineTax(d, Line{TaxableValue: taxable, Rate: rate, CessRate: cess})
+		gap := taxable.Add(lr.TotalTax).Sub(gross).Abs()
+		if bestGap.IsNegative() || gap.LessThan(bestGap) || gap.Equal(bestGap) && taxable.LessThan(best) {
+			best, bestGap = taxable, gap
+		}
+	}
+	return best
 }
 
 // Summary renders a decision for logs and the compliance sheet.

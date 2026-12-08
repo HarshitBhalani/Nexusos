@@ -82,8 +82,22 @@ func (s *Service) Resolve(ctx context.Context, in ResolveInput) (Resolution, err
 		return Resolution{}, err
 	}
 
-	res := Resolution{BranchID: in.BranchID, Channel: in.Channel, CustomerID: in.CustomerID}
+	var res Resolution
 	err := s.tx.WithTenantTx(ctx, func(tx pgx.Tx) error {
+		var err error
+		res, err = s.ResolveTx(ctx, tx, in, date)
+		return err
+	})
+	return res, err
+}
+
+// ResolveTx resolves prices inside the caller's transaction, so a document
+// can snapshot exactly the prices it charges (R4). date nil means today in
+// the tenant's time zone. The caller validates channel and line count.
+func (s *Service) ResolveTx(ctx context.Context, tx pgx.Tx, in ResolveInput, date *time.Time) (Resolution, error) {
+	f := httpx.FieldErrors{}
+	res := Resolution{BranchID: in.BranchID, Channel: in.Channel, CustomerID: in.CustomerID}
+	err := func() error {
 		if date == nil {
 			today, err := tenantToday(ctx, tx)
 			if err != nil {
@@ -190,7 +204,7 @@ func (s *Service) Resolve(ctx context.Context, in ResolveInput) (Resolution, err
 			res.Lines[i] = line
 		}
 		return nil
-	})
+	}()
 	return res, err
 }
 

@@ -8,6 +8,7 @@ import (
 	"errors"
 	"fmt"
 	"regexp"
+	"slices"
 	"strings"
 	"time"
 	"unicode/utf8"
@@ -40,16 +41,218 @@ type Tenant struct {
 	State     *string   `json:"state"`
 	City      *string   `json:"city"`
 	CreatedAt time.Time `json:"created_at"`
+	Settings  Settings  `json:"settings"`
+	Version   int       `json:"version"`
+}
+
+// Settings are tenant-wide preferences kept in tenant_settings.
+type Settings struct {
+	DateFormat   string `json:"date_format"`
+	FYStartMonth int    `json:"fy_start_month"`
+	// EnabledModules lists the optional workspaces in use. Management is always on.
+	EnabledModules []string `json:"enabled_modules"`
+	// NegativeStockPolicy (A2): allow, warn or block stock going below zero. Branches may override it.
+	NegativeStockPolicy string `json:"negative_stock_policy"`
+	// PricingTaxMode says whether selling prices include tax (inclusive) or
+	// have it added on the invoice (exclusive).
+	PricingTaxMode string `json:"pricing_tax_mode"`
+	// RoundOffStep rounds invoice totals (A9): "0.05", "0.50", "1.00", or null for no rounding.
+	RoundOffStep *string `json:"round_off_step"`
+}
+
+// PricingTaxModes are the values of the pricing tax mode setting.
+var PricingTaxModes = []string{"inclusive", "exclusive"}
+
+// RoundOffSteps are the allowed invoice round-off steps.
+var RoundOffSteps = []string{"0.05", "0.50", "1.00"}
+
+// NegativeStockPolicies are the values of the negative-stock setting.
+var NegativeStockPolicies = []string{"allow", "warn", "block"}
+
+// Modules a tenant can switch on. Only workspaces that exist are listed; later
+// phases add theirs.
+var Modules = []string{"retail", "bulk"}
+
+// DateFormats offered for documents and screens.
+var DateFormats = []string{"DD/MM/YYYY", "MM/DD/YYYY", "YYYY-MM-DD"}
+
+const tenantColumns = `t.id, t.name, t.slug, t.status, t.country, t.currency, t.timezone, t.state, t.city, t.created_at,
+	s.date_format, s.fy_start_month, s.enabled_modules, s.negative_stock_policy,
+	s.pricing_tax_mode, s.round_off_step::text, t.version`
+
+func scanTenant(row pgx.Row) (Tenant, error) {
+	var t Tenant
+	err := row.Scan(&t.ID, &t.Name, &t.Slug, &t.Status, &t.Country, &t.Currency, &t.Timezone, &t.State, &t.City,
+		&t.CreatedAt, &t.Settings.DateFormat, &t.Settings.FYStartMonth, &t.Settings.EnabledModules,
+		&t.Settings.NegativeStockPolicy, &t.Settings.PricingTaxMode, &t.Settings.RoundOffStep, &t.Version)
+	if t.Settings.EnabledModules == nil {
+		t.Settings.EnabledModules = []string{}
+	}
+	return t, err
 }
 
 func (s *Service) Tenant(ctx context.Context) (Tenant, error) {
 	var t Tenant
 	err := s.tx.WithTenantTx(ctx, func(tx pgx.Tx) error {
-		return tx.QueryRow(ctx, `SELECT id, name, slug, status, country, currency, timezone, state, city, created_at
-			FROM tenants WHERE id = app_current_tenant()`).
-			Scan(&t.ID, &t.Name, &t.Slug, &t.Status, &t.Country, &t.Currency, &t.Timezone, &t.State, &t.City, &t.CreatedAt)
+		var err error
+		t, err = scanTenant(tx.QueryRow(ctx, `SELECT `+tenantColumns+`
+			FROM tenants t JOIN tenant_settings s ON s.tenant_id = t.id WHERE t.id = app_current_tenant()`))
+		return err
 	})
 	return t, err
+}
+
+// TenantPatch changes the business profile and settings. Absent fields are kept.
+type TenantPatch struct {
+	Name           *string                `json:"name"`
+	Timezone       *string                `json:"timezone"`
+	State          httpx.Optional[string] `json:"state"`
+	City           httpx.Optional[string] `json:"city"`
+	DateFormat     *string                `json:"date_format"`
+	FYStartMonth   *int                   `json:"fy_start_month"`
+	EnabledModules *[]string              `json:"enabled_modules"`
+	NegativeStock  *string                `json:"negative_stock_policy"`
+	PricingTaxMode *string                `json:"pricing_tax_mode"`
+	RoundOffStep   httpx.Optional[string] `json:"round_off_step"`
+	Version        *int                   `json:"version"`
+}
+
+func optionalText(o httpx.Optional[string], field string, max int, f httpx.FieldErrors) *string {
+	v := o.Ptr()
+	if v == nil {
+		return nil
+	}
+	t := strings.TrimSpace(*v)
+	if t == "" {
+		return nil
+	}
+	if runeLen(t) > max {
+		f.Add(field, fmt.Sprintf("Use at most %d characters.", max))
+	}
+	return &t
+}
+
+func (s *Service) UpdateTenant(ctx context.Context, in TenantPatch) (Tenant, error) {
+	f := httpx.FieldErrors{}
+	if in.Version == nil {
+		f.Add("version", "Send the version you edited.")
+	}
+	if in.Name != nil {
+		n := strings.TrimSpace(*in.Name)
+		in.Name = &n
+		if l := runeLen(n); l < 2 || l > 120 {
+			f.Add("name", "Use 2–120 characters.")
+		}
+	}
+	if in.Timezone != nil {
+		if _, err := time.LoadLocation(*in.Timezone); err != nil || *in.Timezone == "" || *in.Timezone == "Local" {
+			f.Add("timezone", "Use an IANA time zone such as Asia/Kolkata.")
+		}
+	}
+	state := optionalText(in.State, "state", 80, f)
+	city := optionalText(in.City, "city", 80, f)
+	if in.DateFormat != nil && !slices.Contains(DateFormats, *in.DateFormat) {
+		f.Add("date_format", "Use DD/MM/YYYY, MM/DD/YYYY or YYYY-MM-DD.")
+	}
+	if in.FYStartMonth != nil && (*in.FYStartMonth < 1 || *in.FYStartMonth > 12) {
+		f.Add("fy_start_month", "Use a month from 1 to 12.")
+	}
+	if in.NegativeStock != nil && !slices.Contains(NegativeStockPolicies, *in.NegativeStock) {
+		f.Add("negative_stock_policy", "Use allow, warn or block.")
+	}
+	if in.PricingTaxMode != nil && !slices.Contains(PricingTaxModes, *in.PricingTaxMode) {
+		f.Add("pricing_tax_mode", "Use inclusive or exclusive.")
+	}
+	if v := in.RoundOffStep.Ptr(); in.RoundOffStep.Set && v != nil && !slices.Contains(RoundOffSteps, *v) {
+		f.Add("round_off_step", "Use 0.05, 0.50 or 1.00, or null for no rounding.")
+	}
+	var modules []string
+	if in.EnabledModules != nil {
+		for _, m := range *in.EnabledModules {
+			if !slices.Contains(Modules, m) {
+				f.Add("enabled_modules", "Use retail and/or bulk.")
+				break
+			}
+			if !slices.Contains(modules, m) {
+				modules = append(modules, m)
+			}
+		}
+		if modules == nil {
+			modules = []string{}
+		}
+		slices.Sort(modules)
+	}
+	if err := f.Err(); err != nil {
+		return Tenant{}, err
+	}
+	var after Tenant
+	err := s.tx.WithTenantTx(ctx, func(tx pgx.Tx) error {
+		c := tc(ctx)
+		before, err := scanTenant(tx.QueryRow(ctx, `SELECT `+tenantColumns+`
+			FROM tenants t JOIN tenant_settings s ON s.tenant_id = t.id WHERE t.id = app_current_tenant() FOR UPDATE OF t`))
+		if err != nil {
+			return err
+		}
+		if before.Version != *in.Version {
+			return errVersionConflict()
+		}
+		name, tz := before.Name, before.Timezone
+		if in.Name != nil {
+			name = *in.Name
+		}
+		if in.Timezone != nil {
+			tz = *in.Timezone
+		}
+		newState, newCity := before.State, before.City
+		if in.State.Set {
+			newState = state
+		}
+		if in.City.Set {
+			newCity = city
+		}
+		if _, err := tx.Exec(ctx, `UPDATE tenants SET name = $1, timezone = $2, state = $3, city = $4, version = version + 1
+			WHERE id = app_current_tenant()`, name, tz, newState, newCity); err != nil {
+			return err
+		}
+		set := before.Settings
+		if in.DateFormat != nil {
+			set.DateFormat = *in.DateFormat
+		}
+		if in.FYStartMonth != nil {
+			set.FYStartMonth = *in.FYStartMonth
+		}
+		if in.EnabledModules != nil {
+			set.EnabledModules = modules
+		}
+		if in.NegativeStock != nil {
+			set.NegativeStockPolicy = *in.NegativeStock
+		}
+		if in.PricingTaxMode != nil {
+			set.PricingTaxMode = *in.PricingTaxMode
+		}
+		if in.RoundOffStep.Set {
+			set.RoundOffStep = nil
+			if v := in.RoundOffStep.Ptr(); v != nil {
+				step := *v
+				set.RoundOffStep = &step
+			}
+		}
+		if _, err := tx.Exec(ctx, `UPDATE tenant_settings SET date_format = $1, fy_start_month = $2, enabled_modules = $3,
+			negative_stock_policy = $4, pricing_tax_mode = $5, round_off_step = $6::numeric
+			WHERE tenant_id = app_current_tenant()`,
+			set.DateFormat, set.FYStartMonth, set.EnabledModules, set.NegativeStockPolicy,
+			set.PricingTaxMode, set.RoundOffStep); err != nil {
+			return err
+		}
+		after, err = scanTenant(tx.QueryRow(ctx, `SELECT `+tenantColumns+`
+			FROM tenants t JOIN tenant_settings s ON s.tenant_id = t.id WHERE t.id = app_current_tenant()`))
+		if err != nil {
+			return err
+		}
+		return audit.Record(ctx, tx, audit.Entry{TenantID: c.TenantID, ActorID: c.UserID, Action: "tenant.updated",
+			EntityType: "tenant", EntityID: c.TenantID, Before: before, After: after})
+	})
+	return after, err
 }
 
 // ───────────────────────────── Shared ─────────────────────────────
@@ -292,7 +495,9 @@ type Branch struct {
 	Phone            *string   `json:"phone"`
 	Status           string    `json:"status"`
 	IsDefault        bool      `json:"is_default"`
-	Version          int       `json:"version"`
+	// NegativeStockPolicy overrides the business setting; null uses it.
+	NegativeStockPolicy *string `json:"negative_stock_policy"`
+	Version             int     `json:"version"`
 }
 
 type BranchInput struct {
@@ -304,8 +509,10 @@ type BranchInput struct {
 	Timezone         *string  `json:"timezone"`
 	Phone            *string  `json:"phone"`
 	IsDefault        *bool    `json:"is_default"`
-	Status           *string  `json:"status"`  // update only
-	Version          *int     `json:"version"` // required on update
+	Status           *string  `json:"status"` // update only
+	// NegativeStockPolicy: allow, warn, block, or null for the business setting.
+	NegativeStockPolicy httpx.Optional[string] `json:"negative_stock_policy"`
+	Version             *int                   `json:"version"` // required on update
 
 	entityID uuid.UUID
 }
@@ -362,10 +569,21 @@ func (in *BranchInput) normalise(update bool) error {
 			f.Add("status", "Use active or inactive.")
 		}
 	}
+	if v := in.NegativeStockPolicy.Ptr(); in.NegativeStockPolicy.Set && v != nil && !slices.Contains(NegativeStockPolicies, *v) {
+		f.Add("negative_stock_policy", "Use allow, warn or block, or null for the business setting.")
+	}
 	if update && in.Version == nil {
 		f.Add("version", "Send the version you edited.")
 	}
 	return f.Err()
+}
+
+// negativeStockPolicy is the branch override to store: nil when absent or null.
+func (in *BranchInput) negativeStockPolicy() *string {
+	if !in.NegativeStockPolicy.Set {
+		return nil
+	}
+	return in.NegativeStockPolicy.Ptr()
 }
 
 func atoi2(s string) int {
@@ -375,13 +593,14 @@ func atoi2(s string) int {
 	return int(s[0]-'0')*10 + int(s[1]-'0')
 }
 
-const branchColumns = `id, business_entity_id, name, code, address, state_code, timezone, phone, status, is_default, version`
+const branchColumns = `id, business_entity_id, name, code, address, state_code, timezone, phone, status, is_default,
+	negative_stock_policy, version`
 
 func scanBranch(row pgx.Row) (Branch, error) {
 	var b Branch
 	var addr []byte
 	if err := row.Scan(&b.ID, &b.BusinessEntityID, &b.Name, &b.Code, &addr, &b.StateCode, &b.Timezone, &b.Phone,
-		&b.Status, &b.IsDefault, &b.Version); err != nil {
+		&b.Status, &b.IsDefault, &b.NegativeStockPolicy, &b.Version); err != nil {
 		return b, err
 	}
 	return b, json.Unmarshal(addr, &b.Address)
@@ -467,9 +686,11 @@ func (s *Service) CreateBranch(ctx context.Context, in BranchInput) (Branch, err
 			}
 		}
 		b, err = scanBranch(tx.QueryRow(ctx, `
-			INSERT INTO branches (id, tenant_id, business_entity_id, name, code, address, state_code, timezone, phone, is_default)
-			VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10) RETURNING `+branchColumns,
-			uuid.Must(uuid.NewV7()), t.TenantID, in.entityID, in.Name, in.Code, addr, state, tz, in.Phone, isDefault))
+			INSERT INTO branches (id, tenant_id, business_entity_id, name, code, address, state_code, timezone, phone, is_default,
+			  negative_stock_policy)
+			VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11) RETURNING `+branchColumns,
+			uuid.Must(uuid.NewV7()), t.TenantID, in.entityID, in.Name, in.Code, addr, state, tz, in.Phone, isDefault,
+			in.negativeStockPolicy()))
 		if err != nil {
 			return branchWriteError(err)
 		}
@@ -518,6 +739,10 @@ func (s *Service) UpdateBranch(ctx context.Context, id uuid.UUID, in BranchInput
 		if in.Status != nil {
 			status = *in.Status
 		}
+		negative := before.NegativeStockPolicy
+		if in.NegativeStockPolicy.Set {
+			negative = in.negativeStockPolicy()
+		}
 		isDefault := before.IsDefault
 		if in.IsDefault != nil {
 			if before.IsDefault && !*in.IsDefault {
@@ -539,9 +764,9 @@ func (s *Service) UpdateBranch(ctx context.Context, id uuid.UUID, in BranchInput
 		}
 		b, err = scanBranch(tx.QueryRow(ctx, `
 			UPDATE branches SET business_entity_id = $2, name = $3, code = $4, address = $5, state_code = $6,
-			  timezone = $7, phone = $8, status = $9, is_default = $10, version = version + 1
+			  timezone = $7, phone = $8, status = $9, is_default = $10, negative_stock_policy = $11, version = version + 1
 			WHERE id = $1 RETURNING `+branchColumns,
-			id, in.entityID, in.Name, in.Code, addr, state, tz, phone, status, isDefault))
+			id, in.entityID, in.Name, in.Code, addr, state, tz, phone, status, isDefault, negative))
 		if err != nil {
 			return branchWriteError(err)
 		}
@@ -561,13 +786,14 @@ type Role struct {
 	IsSystem    bool      `json:"is_system"`
 	IsOwner     bool      `json:"is_owner"`
 	Permissions []string  `json:"permissions"`
+	Version     int       `json:"version"`
 }
 
 func (s *Service) Roles(ctx context.Context) ([]Role, error) {
 	out := []Role{}
 	err := s.tx.WithTenantTx(ctx, func(tx pgx.Tx) error {
 		rows, err := tx.Query(ctx, `
-			SELECT r.id, r.key, r.name, r.description, r.is_system, r.is_owner,
+			SELECT r.id, r.key, r.name, r.description, r.is_system, r.is_owner, r.version,
 			       COALESCE(array_agg(rp.permission_key ORDER BY rp.permission_key) FILTER (WHERE rp.permission_key IS NOT NULL), '{}')
 			FROM roles r LEFT JOIN role_permissions rp ON rp.tenant_id = r.tenant_id AND rp.role_id = r.id
 			GROUP BY r.id ORDER BY r.is_owner DESC, r.is_system DESC, r.name`)
@@ -576,7 +802,7 @@ func (s *Service) Roles(ctx context.Context) ([]Role, error) {
 		}
 		out, err = pgx.CollectRows(rows, func(row pgx.CollectableRow) (Role, error) {
 			var r Role
-			err := row.Scan(&r.ID, &r.Key, &r.Name, &r.Description, &r.IsSystem, &r.IsOwner, &r.Permissions)
+			err := row.Scan(&r.ID, &r.Key, &r.Name, &r.Description, &r.IsSystem, &r.IsOwner, &r.Version, &r.Permissions)
 			return r, err
 		})
 		return err

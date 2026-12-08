@@ -22,15 +22,20 @@ import (
 	"github.com/nexusos/nexusos/server/internal/access"
 	"github.com/nexusos/nexusos/server/internal/auth"
 	"github.com/nexusos/nexusos/server/internal/middleware"
+	"github.com/nexusos/nexusos/server/internal/modules/billing"
 	"github.com/nexusos/nexusos/server/internal/modules/catalog"
 	"github.com/nexusos/nexusos/server/internal/modules/customers"
 	"github.com/nexusos/nexusos/server/internal/modules/dataio"
 	"github.com/nexusos/nexusos/server/internal/modules/files"
 	"github.com/nexusos/nexusos/server/internal/modules/identity"
+	"github.com/nexusos/nexusos/server/internal/modules/inventory"
+	"github.com/nexusos/nexusos/server/internal/modules/onboarding"
 	"github.com/nexusos/nexusos/server/internal/modules/org"
 	"github.com/nexusos/nexusos/server/internal/modules/pricing"
+	"github.com/nexusos/nexusos/server/internal/modules/receivables"
 	"github.com/nexusos/nexusos/server/internal/modules/system"
 	"github.com/nexusos/nexusos/server/internal/modules/taxes"
+	"github.com/nexusos/nexusos/server/internal/modules/team"
 	"github.com/nexusos/nexusos/server/internal/platform/buildinfo"
 	"github.com/nexusos/nexusos/server/internal/platform/config"
 	"github.com/nexusos/nexusos/server/internal/platform/database"
@@ -126,11 +131,13 @@ func run() error {
 	pricingSvc := pricing.NewService(txm)
 	dataSvc := dataio.NewService(txm, filesSvc, catalogSvc, customersSvc, pricingSvc,
 		dataio.QueueFrom(jobs.AsynqEnqueuer{Client: queue}))
-	identitySvc := identity.NewService(identity.Deps{Tx: txm, Redis: rdb, Tokens: tokens, OTP: otp,
-		Jobs: jobs.AsynqEnqueuer{Client: queue}, Log: log, Policy: identity.DefaultPolicy()})
 	accessLoader := access.NewLoader(txm, rdb)
+	identitySvc := identity.NewService(identity.Deps{Tx: txm, Redis: rdb, Tokens: tokens, OTP: otp,
+		Jobs: jobs.AsynqEnqueuer{Client: queue}, Log: log, Policy: identity.DefaultPolicy(), Access: accessLoader})
 
 	requirePerm := func(key string) func(http.Handler) http.Handler { return middleware.RequirePermission(key, log) }
+	// R8: only signed-off GST rules run in production.
+	taxesSvc := taxes.NewService(txm, cfg.Env == config.EnvProduction)
 	router := httpserver.NewRouter(httpserver.Deps{
 		Log:            log,
 		AllowedOrigins: cfg.CORSAllowedOrigins,
@@ -146,13 +153,19 @@ func run() error {
 		Identity: identity.NewHandler(identitySvc, log, cfg.Auth.CookieSecure),
 		Tenant: []httpserver.TenantModule{
 			org.NewHandler(org.NewService(txm), log, requirePerm),
+			onboarding.NewHandler(onboarding.NewService(txm, accessLoader), log, requirePerm),
+			team.NewHandler(team.NewService(team.Deps{Tx: txm, Access: accessLoader, Jobs: jobs.AsynqEnqueuer{Client: queue},
+				Log: log, AppBaseURL: cfg.AppBaseURL, Policy: team.DefaultPolicy()}), log, requirePerm),
 			catalog.NewHandler(catalogSvc, log, requirePerm),
 			customers.NewHandler(customersSvc, log, requirePerm),
 			pricing.NewHandler(pricingSvc, log, requirePerm),
+			inventory.NewHandler(inventory.NewService(txm), log, requirePerm),
 			files.NewHandler(filesSvc, log),
 			dataio.NewHandler(dataSvc, log),
-			// R8: only signed-off GST rules run in production.
-			taxes.NewHandler(taxes.NewService(txm, cfg.Env == config.EnvProduction), log, requirePerm),
+			taxes.NewHandler(taxesSvc, log, requirePerm),
+			billing.NewHandler(billing.NewService(txm, taxesSvc, pricingSvc), log, requirePerm,
+				middleware.Idempotency(pool, 24*time.Hour, log)),
+			receivables.NewHandler(receivables.NewService(txm), log, requirePerm),
 		},
 	})
 

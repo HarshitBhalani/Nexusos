@@ -28,6 +28,11 @@ const (
 	TeamMemberView       = "team.member.view"
 	AuditLogView         = "audit.log.view"
 
+	// Phase 4: team management.
+	TeamMemberManage     = "team.member.manage"
+	TeamInvitationManage = "team.invitation.manage"
+	TeamRoleManage       = "team.role.manage"
+
 	// Phase 3: catalogue.
 	ProductView         = "products.product.view"
 	ProductManage       = "products.product.manage"
@@ -45,6 +50,28 @@ const (
 	// Phase 3: pricing.
 	PricingView   = "pricing.price.view"
 	PricingManage = "pricing.price.manage"
+
+	// Phase 5: inventory.
+	StockView        = "inventory.stock.view"
+	StockDocManage   = "inventory.document.manage"
+	StockDocPost     = "inventory.document.post"
+	StockReceive     = "inventory.transfer.receive"
+	StockReorderEdit = "inventory.reorder.manage"
+
+	// Phase 5: billing core, receivables and the point of sale.
+	PosSell           = "pos.sale.create"
+	InvoiceView       = "billing.invoice.view"
+	PaymentView       = "billing.payment.view"
+	PaymentRecord     = "billing.payment.record"
+	PaymentModeManage = "billing.payment_mode.manage"
+	CreditOverride    = "billing.credit.override"
+	LedgerView        = "receivables.ledger.view"
+
+	// Phase 5C: point of sale.
+	PosSessionManage = "pos.session.manage"
+	PosDiscount      = "pos.discount.apply"
+	PosPriceOverride = "pos.price.override"
+	CreditNoteCreate = "billing.credit_note.create"
 )
 
 var catalogue = []Permission{
@@ -56,6 +83,9 @@ var catalogue = []Permission{
 	{Key: OrgBranchManage, Module: "org", Description: "Create and edit branches", Sensitive: true},
 	{Key: TeamRoleView, Module: "team", Description: "View roles and their permissions"},
 	{Key: TeamMemberView, Module: "team", Description: "View team members"},
+	{Key: TeamMemberManage, Module: "team", Description: "Change members' roles and branches, suspend and remove members", Sensitive: true},
+	{Key: TeamInvitationManage, Module: "team", Description: "Invite people and manage pending invitations", Sensitive: true},
+	{Key: TeamRoleManage, Module: "team", Description: "Create, edit and delete roles", Sensitive: true},
 	{Key: AuditLogView, Module: "audit", Description: "View the audit log", Sensitive: true},
 
 	{Key: ProductView, Module: "products", Description: "View products, variants, categories, brands, units and tax classes"},
@@ -72,6 +102,25 @@ var catalogue = []Permission{
 
 	{Key: PricingView, Module: "pricing", Description: "View price groups, price lists and customer prices, and resolve prices"},
 	{Key: PricingManage, Module: "pricing", Description: "Manage price groups, price lists and customer-specific prices", Sensitive: true},
+
+	{Key: StockView, Module: "inventory", Description: "View stock levels, movements and stock documents", BranchScoped: true},
+	{Key: StockDocManage, Module: "inventory", Description: "Prepare stock documents (opening stock, adjustments, damage, production, transfers) and request stock", BranchScoped: true},
+	{Key: StockDocPost, Module: "inventory", Description: "Post stock documents, send transfers and answer stock requests", BranchScoped: true, Sensitive: true},
+	{Key: StockReceive, Module: "inventory", Description: "Receive stock transferred from another branch", BranchScoped: true},
+	{Key: StockReorderEdit, Module: "inventory", Description: "Set reorder levels for low-stock alerts", BranchScoped: true},
+
+	{Key: PosSell, Module: "pos", Description: "Sell at the point of sale: issue invoices and take payment", BranchScoped: true},
+	{Key: InvoiceView, Module: "billing", Description: "View invoices", BranchScoped: true},
+	{Key: PaymentView, Module: "billing", Description: "View payments and receipts", BranchScoped: true},
+	{Key: PaymentRecord, Module: "billing", Description: "Record payments received from customers and allocate them to invoices", BranchScoped: true, Sensitive: true},
+	{Key: PaymentModeManage, Module: "billing", Description: "Add, rename and switch off payment modes", Sensitive: true},
+	{Key: CreditOverride, Module: "billing", Description: "Sell on account beyond a customer's or group's credit limit", BranchScoped: true, Sensitive: true},
+	{Key: LedgerView, Module: "receivables", Description: "View customer balances, credit and account statements"},
+
+	{Key: PosSessionManage, Module: "pos", Description: "See and close other cashiers' sessions", BranchScoped: true, Sensitive: true},
+	{Key: PosDiscount, Module: "pos", Description: "Give line discounts at the point of sale", BranchScoped: true},
+	{Key: PosPriceOverride, Module: "pos", Description: "Change an item's selling price at the point of sale", BranchScoped: true, Sensitive: true},
+	{Key: CreditNoteCreate, Module: "billing", Description: "Take returns: issue credit notes and refunds", BranchScoped: true, Sensitive: true},
 }
 
 var byKey = func() map[string]Permission {

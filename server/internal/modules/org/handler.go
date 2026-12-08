@@ -28,6 +28,7 @@ func NewHandler(svc *Service, log *slog.Logger, require func(key string) func(ht
 // RequireTenant.
 func (h *Handler) Routes(r chi.Router) {
 	r.With(h.require(permissions.TenantSettingsView)).Get("/tenant", h.tenant)
+	r.With(h.require(permissions.TenantSettingsManage)).Patch("/tenant", h.updateTenant)
 
 	r.With(h.require(permissions.OrgEntityView)).Get("/business-entities", h.entities)
 	r.With(h.require(permissions.OrgEntityManage)).Post("/business-entities", h.createEntity)
@@ -181,4 +182,18 @@ func (h *Handler) catalogue(w http.ResponseWriter, r *http.Request) {
 			BranchScoped: p.BranchScoped, Sensitive: p.Sensitive})
 	}
 	respond.JSON(w, http.StatusOK, out)
+}
+
+func (h *Handler) updateTenant(w http.ResponseWriter, r *http.Request) {
+	var in TenantPatch
+	if err := httpx.DecodeJSON(r, &in); err != nil {
+		h.fail(w, r, err)
+		return
+	}
+	t, err := h.svc.UpdateTenant(r.Context(), in)
+	if err != nil {
+		h.fail(w, r, err)
+		return
+	}
+	respond.JSON(w, http.StatusOK, t)
 }

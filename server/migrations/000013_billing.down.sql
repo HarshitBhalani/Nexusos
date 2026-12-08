@@ -1,0 +1,10 @@
+DROP TABLE IF EXISTS customer_balances;
+DROP TABLE IF EXISTS ledger_entries;
+DROP TABLE IF EXISTS payment_allocations;
+DROP TABLE IF EXISTS payments;
+DROP TABLE IF EXISTS invoice_items;
+DROP TABLE IF EXISTS invoices;
+DROP FUNCTION IF EXISTS seed_payment_modes(uuid);
+DROP TABLE IF EXISTS payment_modes;
+ALTER TABLE tenant_settings DROP COLUMN IF EXISTS round_off_step;
+ALTER TABLE tenant_settings DROP COLUMN IF EXISTS pricing_tax_mode;

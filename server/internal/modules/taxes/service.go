@@ -388,90 +388,12 @@ func (s *Service) Evaluate(ctx context.Context, in EvaluateInput) (Evaluation, e
 			}
 			supplyDate = &d
 		}
-
-		// Supplier: the registration that legally makes the supply.
-		var sup SupplierInfo
-		var regState, branchState *string
-		err := tx.QueryRow(ctx, `
-			SELECT e.id, e.tax_regime, e.tax_id, e.registration_state_code, b.state_code
-			FROM branches b JOIN business_entities e ON e.tenant_id = b.tenant_id AND e.id = b.business_entity_id
-			WHERE b.id = $1 AND b.archived_at IS NULL`, in.BranchID).
-			Scan(&sup.BusinessEntityID, &sup.Regime, &sup.GSTIN, &regState, &branchState)
-		if errors.Is(err, pgx.ErrNoRows) {
-			return httpx.FieldErrors{"branch_id": "No such branch."}.Err()
-		}
+		prep, err := s.prepare(ctx, tx, in, recipient, recipientGSTIN, *supplyDate)
 		if err != nil {
 			return err
 		}
-		switch {
-		case regState != nil:
-			sup.StateCode = *regState
-		case branchState != nil:
-			sup.StateCode = *branchState // unregistered supplier: its location
-		default:
-			return httpx.FieldErrors{"branch_id": "The branch has no state set; set it before selling."}.Err()
-		}
-
-		facts := gst.Facts{
-			SupplyKind:               "goods",
-			Supplier:                 gst.Supplier{Regime: sup.Regime, StateCode: sup.StateCode},
-			RecipientRegistration:    recipient,
-			RecipientGSTIN:           recipientGSTIN,
-			ThirdPartyDirection:      in.ThirdPartyDirection,
-			ThirdPartyStateCode:      in.ThirdPartyStateCode,
-			SupplierMovesGoods:       in.SupplierMovesGoods,
-			MovementTerminationState: in.MovementTerminationState,
-			GoodsLocationState:       in.GoodsLocationState,
-			BillingAddressState:      in.BillingAddressState,
-			DeliveryAddressState:     in.DeliveryAddressState,
-		}
-		if sup.GSTIN != nil {
-			facts.Supplier.GSTIN = *sup.GSTIN
-		}
-		if !in.SupplierMovesGoods && facts.GoodsLocationState == nil {
-			facts.GoodsLocationState = branchState // over the counter: goods are at the branch
-		}
-
-		if in.CustomerID != nil {
-			var gstin, custState, billState *string
-			err := tx.QueryRow(ctx, `
-				SELECT c.gst_registration, c.gstin, c.state_code,
-				       (SELECT a.state_code FROM customer_addresses a
-				        WHERE a.tenant_id = c.tenant_id AND a.customer_id = c.id AND a.is_default_billing)
-				FROM customers c WHERE c.id = $1`, *in.CustomerID).
-				Scan(&facts.RecipientRegistration, &gstin, &custState, &billState)
-			if errors.Is(err, pgx.ErrNoRows) {
-				return httpx.FieldErrors{"customer_id": "No such customer."}.Err()
-			}
-			if err != nil {
-				return err
-			}
-			if gstin != nil {
-				facts.RecipientGSTIN = *gstin
-			}
-			if facts.BillingAddressState == nil {
-				if billState != nil {
-					facts.BillingAddressState = billState
-				} else {
-					facts.BillingAddressState = custState
-				}
-			}
-		}
-
-		info, eng, err := s.ruleSetOn(ctx, tx, *supplyDate)
-		if err != nil {
-			return err
-		}
-		rs := info.ruleSet()
-		decision, err := eng.decide(rs, facts)
-		if err != nil {
-			return err
-		}
-
-		lines, err := s.lineRates(ctx, tx, in.Lines, *supplyDate, decision.ChargeTax)
-		if err != nil {
-			return err
-		}
+		info, eng, rs, facts := prep.info, prep.eng, prep.rs, prep.Facts
+		lines := prep.rates
 		gl := make([]gst.Line, len(lines))
 		for i, l := range lines {
 			gl[i] = gst.Line{Key: l.out.Key, TaxableValue: values[i], Rate: l.rate, CessRate: l.cess}
@@ -484,7 +406,7 @@ func (s *Service) Evaluate(ctx context.Context, in EvaluateInput) (Evaluation, e
 		ev = Evaluation{
 			SupplyDate: supplyDate.Format(dateLayout),
 			RuleSet:    RuleSetRef{Version: info.Version, ValidationStatus: info.ValidationStatus, Released: info.Released},
-			Supplier:   sup,
+			Supplier:   prep.Supplier,
 			Facts:      facts,
 			Decision:   res.Decision,
 			Lines:      make([]LineOut, len(lines)),
@@ -505,6 +427,138 @@ func (s *Service) Evaluate(ctx context.Context, in EvaluateInput) (Evaluation, e
 		return nil
 	})
 	return ev, err
+}
+
+// Prepared is the tax engine's view of a supply before amounts: who supplies,
+// the facts, the rule version and decision (R6, R7), and each line's rate.
+type Prepared struct {
+	SupplyDate time.Time
+	RuleSet    RuleSetRef
+	Supplier   SupplierInfo
+	Facts      gst.Facts
+	Decision   gst.Decision
+	Lines      []PreparedLine
+
+	info  RuleSetInfo
+	eng   engine
+	rs    gst.RuleSet
+	rates []lineRate
+}
+
+// PreparedLine is a line's tax class and rates on the supply date.
+type PreparedLine struct {
+	VariantID  uuid.UUID
+	TaxClassID *uuid.UUID
+	HSNCode    *string
+	Rate       decimal.Decimal
+	CessRate   decimal.Decimal
+}
+
+// PrepareTx decides the tax treatment of a supply inside the caller's
+// transaction, so a document can snapshot exactly what was decided. Without
+// a customer the recipient is an unregistered walk-in. Amounts are then
+// computed per line with gst.LineTax.
+func (s *Service) PrepareTx(ctx context.Context, tx pgx.Tx, in EvaluateInput, supplyDate time.Time) (Prepared, error) {
+	return s.prepare(ctx, tx, in, "unregistered", "", supplyDate)
+}
+
+func (s *Service) prepare(ctx context.Context, tx pgx.Tx, in EvaluateInput, recipient, recipientGSTIN string,
+	supplyDate time.Time) (Prepared, error) {
+	// Supplier: the registration that legally makes the supply.
+	var sup SupplierInfo
+	var regState, branchState *string
+	err := tx.QueryRow(ctx, `
+		SELECT e.id, e.tax_regime, e.tax_id, e.registration_state_code, b.state_code
+		FROM branches b JOIN business_entities e ON e.tenant_id = b.tenant_id AND e.id = b.business_entity_id
+		WHERE b.id = $1 AND b.archived_at IS NULL`, in.BranchID).
+		Scan(&sup.BusinessEntityID, &sup.Regime, &sup.GSTIN, &regState, &branchState)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return Prepared{}, httpx.FieldErrors{"branch_id": "No such branch."}.Err()
+	}
+	if err != nil {
+		return Prepared{}, err
+	}
+	switch {
+	case regState != nil:
+		sup.StateCode = *regState
+	case branchState != nil:
+		sup.StateCode = *branchState // unregistered supplier: its location
+	default:
+		return Prepared{}, httpx.FieldErrors{"branch_id": "The branch has no state set; set it before selling."}.Err()
+	}
+
+	facts := gst.Facts{
+		SupplyKind:               "goods",
+		Supplier:                 gst.Supplier{Regime: sup.Regime, StateCode: sup.StateCode},
+		RecipientRegistration:    recipient,
+		RecipientGSTIN:           recipientGSTIN,
+		ThirdPartyDirection:      in.ThirdPartyDirection,
+		ThirdPartyStateCode:      in.ThirdPartyStateCode,
+		SupplierMovesGoods:       in.SupplierMovesGoods,
+		MovementTerminationState: in.MovementTerminationState,
+		GoodsLocationState:       in.GoodsLocationState,
+		BillingAddressState:      in.BillingAddressState,
+		DeliveryAddressState:     in.DeliveryAddressState,
+	}
+	if sup.GSTIN != nil {
+		facts.Supplier.GSTIN = *sup.GSTIN
+	}
+	if !in.SupplierMovesGoods && facts.GoodsLocationState == nil {
+		facts.GoodsLocationState = branchState // over the counter: goods are at the branch
+	}
+
+	if in.CustomerID != nil {
+		var gstin, custState, billState *string
+		err := tx.QueryRow(ctx, `
+			SELECT c.gst_registration, c.gstin, c.state_code,
+			       (SELECT a.state_code FROM customer_addresses a
+			        WHERE a.tenant_id = c.tenant_id AND a.customer_id = c.id AND a.is_default_billing)
+			FROM customers c WHERE c.id = $1`, *in.CustomerID).
+			Scan(&facts.RecipientRegistration, &gstin, &custState, &billState)
+		if errors.Is(err, pgx.ErrNoRows) {
+			return Prepared{}, httpx.FieldErrors{"customer_id": "No such customer."}.Err()
+		}
+		if err != nil {
+			return Prepared{}, err
+		}
+		if gstin != nil {
+			facts.RecipientGSTIN = *gstin
+		}
+		if facts.BillingAddressState == nil {
+			if billState != nil {
+				facts.BillingAddressState = billState
+			} else {
+				facts.BillingAddressState = custState
+			}
+		}
+	}
+
+	info, eng, err := s.ruleSetOn(ctx, tx, supplyDate)
+	if err != nil {
+		return Prepared{}, err
+	}
+	rs := info.ruleSet()
+	decision, err := eng.decide(rs, facts)
+	if err != nil {
+		return Prepared{}, err
+	}
+
+	rates, err := s.lineRates(ctx, tx, in.Lines, supplyDate, decision.ChargeTax)
+	if err != nil {
+		return Prepared{}, err
+	}
+	p := Prepared{
+		SupplyDate: supplyDate,
+		RuleSet:    RuleSetRef{Version: info.Version, ValidationStatus: info.ValidationStatus, Released: info.Released},
+		Supplier:   sup, Facts: facts, Decision: decision,
+		Lines: make([]PreparedLine, len(rates)),
+		info:  info, eng: eng, rs: rs, rates: rates,
+	}
+	for i, r := range rates {
+		p.Lines[i] = PreparedLine{VariantID: r.out.VariantID, TaxClassID: r.out.TaxClassID, HSNCode: r.out.HSNCode,
+			Rate: r.rate, CessRate: r.cess}
+	}
+	return p, nil
 }
 
 type lineRate struct {
