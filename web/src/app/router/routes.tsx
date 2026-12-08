@@ -36,6 +36,7 @@ import {
   StockPage,
 } from '@/modules/inventory';
 import { OnboardingPage } from '@/modules/onboarding';
+import { CounterBoardPage, PosPage, SalesPage } from '@/modules/pos';
 import { TeamPage } from '@/modules/team';
 import { ErrorCodePage, NotFoundPage } from '@/modules/errors/pages/ErrorCodePage';
 import { BranchesPage } from '@/modules/settings/pages/BranchesPage';
@@ -155,6 +156,26 @@ const inventoryRoutes: RouteObject[] = [
   },
 ];
 
+/** Retail till, sales history and counter board (docs/12-roadmap.md, Phase 5E). */
+const posRoutes: RouteObject[] = [
+  {
+    path: 'pos',
+    handle: { breadcrumb: 'Till', workspace: true } satisfies RouteHandle,
+    children: [
+      {
+        index: true,
+        element: (
+          <RequirePermission permission="pos.sale.create">
+            <PosPage />
+          </RequirePermission>
+        ),
+      },
+      page('sales', SalesPage, 'Sales', 'billing.invoice.view'),
+      page('counter', CounterBoardPage, 'Counter board', 'pos.sale.create'),
+    ],
+  },
+];
+
 const SETTINGS_COMPONENTS: Readonly<Record<SettingsPageKey, ComponentType>> = {
   'settings/sessions': SessionsPage,
   'settings/password': ChangePasswordPage,
@@ -237,6 +258,7 @@ export const appRoutes: RouteObject[] = [
                       },
                       ...masterDataRoutes,
                       ...inventoryRoutes,
+                      ...posRoutes,
                       {
                         path: 'settings',
                         element: <SettingsLayout />,

@@ -92,3 +92,70 @@ body {
   background: var(--nx-color-surface-muted);
   display: block;
 }
+
+/* ── Receipt printing (POS): only the receipt prints; paper width from data-paper. ── */
+.nx-print-root {
+  display: none;
+}
+
+.nx-receipt {
+  font-family: ui-monospace, 'Cascadia Mono', Menlo, Consolas, monospace;
+  font-size: 12px;
+  line-height: 1.35;
+  color: #000;
+  background: #fff;
+}
+
+.nx-receipt[data-paper='t58'] {
+  width: 48mm;
+}
+
+.nx-receipt[data-paper='t80'] {
+  width: 72mm;
+}
+
+.nx-receipt[data-paper='a4'] {
+  width: 180mm;
+  font-size: 13px;
+}
+
+.nx-receipt table {
+  width: 100%;
+  border-collapse: collapse;
+}
+
+.nx-receipt td,
+.nx-receipt th {
+  padding: 1px 0;
+  vertical-align: top;
+  text-align: left;
+}
+
+.nx-receipt .num {
+  text-align: right;
+  white-space: nowrap;
+}
+
+.nx-receipt .center {
+  text-align: center;
+}
+
+.nx-receipt hr {
+  border: 0;
+  border-top: 1px dashed #000;
+  margin: 4px 0;
+}
+
+@media print {
+  @page {
+    margin: 4mm;
+  }
+
+  body > *:not(.nx-print-root) {
+    display: none !important;
+  }
+
+  .nx-print-root {
+    display: block;
+  }
+}

@@ -1,6 +1,7 @@
 import {
   DashboardOutlined,
   DatabaseOutlined,
+  ShopOutlined,
   InboxOutlined,
   PercentageOutlined,
   SettingOutlined,
@@ -179,6 +180,22 @@ const INVENTORY: NavItem = {
   ],
 };
 
+const POS: NavItem = {
+  key: 'pos-section',
+  label: 'Till',
+  icon: <ShopOutlined />,
+  children: [
+    { key: 'pos', label: 'Till', path: 'pos', permission: 'pos.sale.create' },
+    { key: 'pos/sales', label: 'Sales', path: 'pos/sales', permission: 'billing.invoice.view' },
+    {
+      key: 'pos/counter',
+      label: 'Counter board',
+      path: 'pos/counter',
+      permission: 'pos.sale.create',
+    },
+  ],
+};
+
 /** Imports and exports are private to the user; each page checks per-kind permissions. */
 const DATA: NavItem = {
   key: 'data',
@@ -197,7 +214,7 @@ const LOOKUPS: readonly NavItem[] = [
 ];
 
 export const NAVIGATION: Readonly<Record<Workspace, readonly NavItem[]>> = {
-  retail: [OVERVIEW, ...LOOKUPS, INVENTORY, SYSTEM],
+  retail: [OVERVIEW, POS, ...LOOKUPS, INVENTORY, SYSTEM],
   bulk: [OVERVIEW, ...LOOKUPS, INVENTORY, SYSTEM],
   management: [OVERVIEW, CATALOGUE, CUSTOMERS, PRICING, INVENTORY, DATA, SETTINGS, SYSTEM],
 };
