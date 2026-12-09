@@ -273,12 +273,128 @@ export const creditNoteSchema = z.object({
 });
 export type CreditNote = z.infer<typeof creditNoteSchema>;
 
+export const PAYMENT_SOURCES = ['pos_sale', 'receipt'] as const;
+
+export const paymentSchema = z.object({
+  id: z.string(),
+  source: z.enum(PAYMENT_SOURCES),
+  number: z.string().nullable(),
+  branch: branchRefSchema,
+  customer: refSchema.nullable(),
+  payment_mode: refSchema,
+  amount: z.string(),
+  tendered: z.string().nullable(),
+  received_on: z.string(),
+  reference: z.string(),
+  notes: z.string(),
+  unallocated_amount: z.string(),
+  status: z.string(),
+  created_by: refSchema,
+  created_at: z.string(),
+  allocations: z
+    .array(z.object({ invoice: refSchema, amount: z.string(), created_at: z.string() }))
+    .optional(),
+});
+export type Payment = z.infer<typeof paymentSchema>;
+
+export interface ReceiptInput {
+  customer_id: string;
+  branch_id: string;
+  payment_mode_id: string;
+  amount: string;
+  received_on?: string | undefined;
+  reference?: string | undefined;
+  notes?: string | undefined;
+  allocations: { invoice_id: string; amount: string }[];
+}
+
+const invoiceSummarySchema = z.object({ count: z.number().int(), amount_due: z.string() });
+
+export const accountSummarySchema = z.object({
+  customer: refSchema,
+  opening_balance: z.string(),
+  outstanding: z.string(),
+  credit_limit: z.string().nullable(),
+  credit_days: z.number().int().nullable(),
+  available_credit: z.string().nullable(),
+  group: z
+    .object({
+      id: z.string(),
+      name: z.string(),
+      credit_limit: z.string().nullable(),
+      credit_days: z.number().int().nullable(),
+      outstanding: z.string(),
+      available_credit: z.string().nullable(),
+    })
+    .nullable(),
+  open_invoices: invoiceSummarySchema,
+  overdue_invoices: invoiceSummarySchema,
+});
+export type AccountSummary = z.infer<typeof accountSummarySchema>;
+
+export const LEDGER_DOC_TYPES = ['invoice', 'payment', 'credit_note', 'refund'] as const;
+
+export const ledgerLineSchema = z.object({
+  id: z.string(),
+  entry_date: z.string(),
+  doc_type: z.string(),
+  doc_id: z.string(),
+  doc_number: z.string(),
+  branch: refSchema,
+  debit: z.string(),
+  credit: z.string(),
+  balance: z.string(),
+});
+export type LedgerLine = z.infer<typeof ledgerLineSchema>;
+
+export const statementSchema = z.object({
+  customer: refSchema,
+  from: z.string(),
+  to: z.string(),
+  opening_balance: z.string(),
+  entries: z.array(ledgerLineSchema),
+  total_debit: z.string(),
+  total_credit: z.string(),
+  closing_balance: z.string(),
+});
+export type Statement = z.infer<typeof statementSchema>;
+
+export interface PaymentModeInput {
+  name?: string;
+  type?: (typeof PAYMENT_MODE_TYPES)[number];
+  active?: boolean;
+  position?: number;
+  version?: number;
+}
+
 const id = (value: string) => encodeURIComponent(value);
 const withKey = (key: string) => ({ headers: { 'Idempotency-Key': key } });
 
 export const billingApi = {
   paymentModes: (): Promise<PaymentMode[]> =>
     apiGet('/api/v1/payment-modes', z.array(paymentModeSchema)),
+  /** Every mode, inactive ones included (settings and filters over past payments). */
+  allPaymentModes: (): Promise<PaymentMode[]> =>
+    apiGet('/api/v1/payment-modes', z.array(paymentModeSchema), {
+      params: { include_inactive: 'true' },
+    }),
+  createPaymentMode: (input: PaymentModeInput): Promise<PaymentMode> =>
+    apiSend('POST', '/api/v1/payment-modes', input, paymentModeSchema),
+  updatePaymentMode: (modeId: string, input: PaymentModeInput): Promise<PaymentMode> =>
+    apiSend('PATCH', `/api/v1/payment-modes/${id(modeId)}`, input, paymentModeSchema),
+
+  payments: (params: Record<string, string>): Promise<Page<Payment>> =>
+    apiGetPage('/api/v1/payments', paymentSchema, params),
+  payment: (paymentId: string): Promise<Payment> =>
+    apiGet(`/api/v1/payments/${id(paymentId)}`, paymentSchema),
+  /** One key per distinct receipt, so a retry is never recorded twice. */
+  recordReceipt: (input: ReceiptInput, idempotencyKey: string): Promise<Payment> =>
+    apiSend('POST', '/api/v1/payments', input, paymentSchema, withKey(idempotencyKey)),
+
+  account: (customerId: string): Promise<AccountSummary> =>
+    apiGet(`/api/v1/customers/${id(customerId)}/account`, accountSummarySchema),
+  ledger: (customerId: string, params: Record<string, string>): Promise<Statement> =>
+    apiGet(`/api/v1/customers/${id(customerId)}/ledger`, statementSchema, { params }),
 
   quote: (input: QuoteInput): Promise<Quote> =>
     apiSend('POST', '/api/v1/pos/quote', input, quoteSchema),
@@ -345,6 +461,7 @@ export const billingApi = {
 export const billingKeys = {
   all: ['billing'] as const,
   paymentModes: ['billing', 'payment-modes'] as const,
+  allPaymentModes: ['billing', 'payment-modes', 'all'] as const,
   quote: (input: QuoteInput) => ['billing', 'quote', input] as const,
   invoices: (params: Record<string, string>) => ['billing', 'invoices', params] as const,
   invoice: (invoiceId: string) => ['billing', 'invoice', invoiceId] as const,
@@ -354,6 +471,11 @@ export const billingKeys = {
   counterBoard: (branchId: string) => ['billing', 'counter', branchId] as const,
   creditNotes: (params: Record<string, string>) => ['billing', 'credit-notes', params] as const,
   creditNote: (creditNoteId: string) => ['billing', 'credit-note', creditNoteId] as const,
+  payments: (params: Record<string, string>) => ['billing', 'payments', params] as const,
+  payment: (paymentId: string) => ['billing', 'payment', paymentId] as const,
+  account: (customerId: string) => ['billing', 'account', customerId] as const,
+  ledger: (customerId: string, params: Record<string, string>) =>
+    ['billing', 'ledger', customerId, params] as const,
 };
 
 export const BILLING_PERM = {
@@ -364,4 +486,8 @@ export const BILLING_PERM = {
   creditNote: 'billing.credit_note.create',
   creditOverride: 'billing.credit.override',
   invoiceView: 'billing.invoice.view',
+  paymentView: 'billing.payment.view',
+  paymentRecord: 'billing.payment.record',
+  paymentModeManage: 'billing.payment_mode.manage',
+  ledgerView: 'receivables.ledger.view',
 } as const;

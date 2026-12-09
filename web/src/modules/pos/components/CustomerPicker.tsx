@@ -13,9 +13,13 @@ export interface ChosenCustomer {
 export function CustomerPicker({
   value,
   onChange,
+  placeholder = 'Walk-in customer (search to choose one)',
+  id,
 }: {
   value: ChosenCustomer | null;
   onChange: (c: ChosenCustomer | null) => void;
+  placeholder?: string;
+  id?: string;
 }) {
   const [text, setText] = useState('');
   const [q, setQ] = useState('');
@@ -40,7 +44,8 @@ export function CustomerPicker({
       aria-label="Customer"
       allowClear
       showSearch={{ filterOption: false, onSearch: setText, searchValue: text }}
-      placeholder="Walk-in customer (search to choose one)"
+      id={id}
+      placeholder={placeholder}
       loading={customers.isFetching}
       value={value?.id}
       style={{ width: '100%' }}
