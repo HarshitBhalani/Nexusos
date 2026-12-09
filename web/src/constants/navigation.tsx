@@ -1,6 +1,7 @@
 import {
   DashboardOutlined,
   DatabaseOutlined,
+  FileTextOutlined,
   ShopOutlined,
   InboxOutlined,
   PercentageOutlined,
@@ -196,6 +197,39 @@ const POS: NavItem = {
   ],
 };
 
+const BILLING: NavItem = {
+  key: 'billing',
+  label: 'Billing',
+  icon: <FileTextOutlined />,
+  children: [
+    {
+      key: 'billing/invoices',
+      label: 'Invoices',
+      path: 'billing/invoices',
+      permission: 'billing.invoice.view',
+    },
+    {
+      key: 'billing/payments',
+      label: 'Payments',
+      path: 'billing/payments',
+      permission: 'billing.payment.view',
+    },
+    {
+      key: 'billing/credit-notes',
+      label: 'Credit notes',
+      path: 'billing/credit-notes',
+      permission: 'billing.invoice.view',
+    },
+    {
+      key: 'billing/till-sessions',
+      label: 'Till sessions',
+      path: 'billing/till-sessions',
+      permission: 'pos.session.manage',
+    },
+    { key: 'billing/payment-modes', label: 'Payment modes', path: 'billing/payment-modes' },
+  ],
+};
+
 /** Imports and exports are private to the user; each page checks per-kind permissions. */
 const DATA: NavItem = {
   key: 'data',
@@ -207,6 +241,9 @@ const DATA: NavItem = {
   ],
 };
 
+/** Bulk counters collect payments against accounts; setup stays in management. */
+const BILLING_DESK: NavItem = { ...BILLING, children: BILLING.children?.slice(0, 3) };
+
 /** Retail and bulk counters look things up; setup lives in management. */
 const LOOKUPS: readonly NavItem[] = [
   { ...CATALOGUE, children: CATALOGUE.children?.slice(0, 1) },
@@ -215,8 +252,8 @@ const LOOKUPS: readonly NavItem[] = [
 
 export const NAVIGATION: Readonly<Record<Workspace, readonly NavItem[]>> = {
   retail: [OVERVIEW, POS, ...LOOKUPS, INVENTORY, SYSTEM],
-  bulk: [OVERVIEW, ...LOOKUPS, INVENTORY, SYSTEM],
-  management: [OVERVIEW, CATALOGUE, CUSTOMERS, PRICING, INVENTORY, DATA, SETTINGS, SYSTEM],
+  bulk: [OVERVIEW, ...LOOKUPS, BILLING_DESK, INVENTORY, SYSTEM],
+  management: [OVERVIEW, CATALOGUE, CUSTOMERS, PRICING, BILLING, INVENTORY, DATA, SETTINGS, SYSTEM],
 };
 
 /** Removes items the user may not see, and groups left without children. */

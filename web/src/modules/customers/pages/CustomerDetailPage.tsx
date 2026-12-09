@@ -29,6 +29,7 @@ import { applyServerFieldErrors, describeFormError } from '@/components/forms/fo
 import { usePermission } from '@/hooks/usePermission';
 import { useWorkspacePath } from '@/hooks/useWorkspaceParams';
 import { FormAlert } from '@/modules/auth/components/FormAlert';
+import { CustomerAccount } from '@/modules/billing';
 import { PriceEntries } from '@/modules/pricing';
 import { toApiError } from '@/services/api';
 import { formatDateTime } from '@/utils/dates';
@@ -432,6 +433,7 @@ export function CustomerDetailPage() {
   const { message, modal } = App.useApp();
   const canEdit = usePermission('customers.customer.edit');
   const canSeePrices = usePermission('pricing.price.view');
+  const canSeeAccount = usePermission('receivables.ledger.view');
   const refresh = useCustomerCache(customerId);
   const [review, setReview] = useState<'approve' | 'reject' | null>(null);
   const [contact, setContact] = useState<{ contact: CustomerContact | null } | null>(null);
@@ -606,6 +608,7 @@ export function CustomerDetailPage() {
           <Descriptions.Item label="Notes">{c.notes === '' ? '—' : c.notes}</Descriptions.Item>
         </Descriptions>
       </Card>
+      {canSeeAccount && <CustomerAccount customerId={c.id} customerName={c.name} />}
       <Card
         title="Contacts"
         style={{ marginBottom: 16 }}

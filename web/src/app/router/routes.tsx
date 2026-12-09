@@ -37,6 +37,17 @@ import {
 } from '@/modules/inventory';
 import { OnboardingPage } from '@/modules/onboarding';
 import { CounterBoardPage, PosPage, SalesPage } from '@/modules/pos';
+import {
+  CreditNoteDetailPage,
+  CreditNotesPage,
+  InvoiceDetailPage,
+  InvoicesPage,
+  PaymentDetailPage,
+  PaymentModesPage,
+  PaymentsPage,
+  RecordPaymentPage,
+  TillSessionsPage,
+} from '@/modules/billing';
 import { TeamPage } from '@/modules/team';
 import { ErrorCodePage, NotFoundPage } from '@/modules/errors/pages/ErrorCodePage';
 import { BranchesPage } from '@/modules/settings/pages/BranchesPage';
@@ -176,6 +187,32 @@ const posRoutes: RouteObject[] = [
   },
 ];
 
+const INVOICE_VIEW = 'billing.invoice.view';
+const PAYMENT_VIEW = 'billing.payment.view';
+
+/** Invoices, payments, credit notes, till sessions and payment modes (Phase 5F). */
+const billingRoutes: RouteObject[] = [
+  {
+    path: 'billing',
+    handle: { breadcrumb: 'Billing', workspace: true } satisfies RouteHandle,
+    children: [
+      { index: true, element: <Navigate to="invoices" replace /> },
+      page('invoices', InvoicesPage, 'Invoices', INVOICE_VIEW, [
+        page(':invoiceId', InvoiceDetailPage, 'Invoice', INVOICE_VIEW),
+      ]),
+      page('payments', PaymentsPage, 'Payments', PAYMENT_VIEW, [
+        page('new', RecordPaymentPage, 'Record payment', 'billing.payment.record'),
+        page(':paymentId', PaymentDetailPage, 'Payment', PAYMENT_VIEW),
+      ]),
+      page('credit-notes', CreditNotesPage, 'Credit notes', INVOICE_VIEW, [
+        page(':creditNoteId', CreditNoteDetailPage, 'Credit note', INVOICE_VIEW),
+      ]),
+      page('till-sessions', TillSessionsPage, 'Till sessions', 'pos.sale.create'),
+      page('payment-modes', PaymentModesPage, 'Payment modes'),
+    ],
+  },
+];
+
 const SETTINGS_COMPONENTS: Readonly<Record<SettingsPageKey, ComponentType>> = {
   'settings/sessions': SessionsPage,
   'settings/password': ChangePasswordPage,
@@ -259,6 +296,7 @@ export const appRoutes: RouteObject[] = [
                       ...masterDataRoutes,
                       ...inventoryRoutes,
                       ...posRoutes,
+                      ...billingRoutes,
                       {
                         path: 'settings',
                         element: <SettingsLayout />,
