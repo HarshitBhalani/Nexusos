@@ -63,6 +63,8 @@ tags:
     description: Payment modes, invoices and payments
   - name: pos
     description: Point of sale — quoting and completing retail sales
+  - name: orders
+    description: Bulk orders, order types and stock reservations (A1, R1, R4, R9)
   - name: receivables
     description: Customer balances, credit and statements (AR sub-ledger)
   - name: tax
@@ -2419,6 +2421,8 @@ paths:
         (`OPENING_STOCK_EXISTS`, `details.skus`) for items with stock history in the branch.
         Negative stock (A2): under `block` → `409 INSUFFICIENT_STOCK`; under `warn` →
         `409 NEGATIVE_STOCK_WARNING` unless `allow_negative` is true. Both carry `details.lines`.
+        When reservation enforcement (A1) is on in the branch, outgoing lines that would consume
+        stock held for confirmed orders fail with `409 INSUFFICIENT_AVAILABLE_STOCK`.
         A refused posting changes nothing and uses no number.
       requestBody:
         content:
@@ -2441,7 +2445,7 @@ paths:
       tags: [inventory]
       operationId: dispatchStockTransfer
       summary: Send a transfer (stock leaves the source branch)
-      description: Requires `inventory.document.post` in the source branch. Numbered; negative-stock rules as for post. Status becomes `in_transit`.
+      description: Requires `inventory.document.post` in the source branch. Numbered; negative-stock and reservation-enforcement (A1, `INSUFFICIENT_AVAILABLE_STOCK`) rules as for post. Status becomes `in_transit`.
       requestBody:
         content:
           application/json:
@@ -2646,7 +2650,8 @@ paths:
         Errors: `PAYMENT_INCOMPLETE` (walk-in not fully paid), `PAYMENT_EXCEEDS_TOTAL`,
         `CUSTOMER_NOT_APPROVED`, `CREDIT_LIMIT_EXCEEDED` (details: scope, credit_limit, outstanding,
         requested, available), `PRICE_CHANGED` (`expected_total` no longer matches),
-        `NEGATIVE_STOCK_WARNING` / `INSUFFICIENT_STOCK`, `TAX_RULE_UNRESOLVED`,
+        `NEGATIVE_STOCK_WARNING` / `INSUFFICIENT_STOCK`, `INSUFFICIENT_AVAILABLE_STOCK`
+        (when reservation enforcement A1 is enabled in the branch), `TAX_RULE_UNRESOLVED`,
         `FINANCIAL_YEAR_CLOSED`, `IDEMPOTENCY_IN_PROGRESS`, `POS_SESSION_REQUIRED` (open a till session first).
         Line discounts need `pos.discount.apply`; price overrides need `pos.price.override` (audited).
       parameters:
@@ -3025,6 +3030,290 @@ paths:
             application/json:
               schema: { $ref: '#/components/schemas/CreditNoteEnvelope' }
         '404': { $ref: '#/components/responses/Error' }
+  /api/v1/order-types:
+    get:
+      tags: [orders]
+      operationId: listOrderTypes
+      summary: Bulk order types in display order
+      description: Requires `orders.order.view`. New businesses start with dc, cod, pickup and walkin.
+      parameters:
+        - { name: include_inactive, in: query, schema: { type: boolean, default: false } }
+      responses:
+        '200':
+          description: The order types
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/OrderTypeListEnvelope' }
+        '403': { $ref: '#/components/responses/Error' }
+    post:
+      tags: [orders]
+      operationId: createOrderType
+      summary: Add a custom order type
+      description: |
+        Requires `orders.type.manage`. `invoice_issuance_point` is derived as the legal point for
+        `stock_deduction_point` (`handover` → `handover`, otherwise `dispatch`), and `requires_delivery`
+        is `stock_deduction_point != handover`. Keys and names are unique per tenant (`409 DUPLICATE_ORDER_TYPE`).
+        Audited.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/OrderTypeInput' }
+      responses:
+        '201':
+          description: Created
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/OrderTypeEnvelope' }
+        '403': { $ref: '#/components/responses/Error' }
+        '409': { $ref: '#/components/responses/Error' }
+        '422': { $ref: '#/components/responses/Error' }
+  /api/v1/order-types/{id}:
+    parameters:
+      - $ref: '#/components/parameters/Id'
+    patch:
+      tags: [orders]
+      operationId: updateOrderType
+      summary: Rename, reorder, switch off or toggle customer requirement on an order type
+      description: Requires `orders.type.manage` and `version`. `key` and `stock_deduction_point` cannot be changed. Audited.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/OrderTypeInput' }
+      responses:
+        '200':
+          description: Updated
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/OrderTypeEnvelope' }
+        '403': { $ref: '#/components/responses/Error' }
+        '404': { $ref: '#/components/responses/Error' }
+        '409': { $ref: '#/components/responses/Error' }
+        '422': { $ref: '#/components/responses/Error' }
+  /api/v1/orders:
+    get:
+      tags: [orders]
+      operationId: listOrders
+      summary: Bulk orders in the caller's branches
+      description: Requires `orders.order.view`; members limited to some branches see only theirs.
+      parameters:
+        - { name: status, in: query, description: 'Comma-separated: `draft`, `confirmed`, `in_progress`, `ready`, `completed`, `cancelled`.', schema: { type: string } }
+        - { name: branch_id, in: query, schema: { type: string, format: uuid } }
+        - { name: customer_id, in: query, schema: { type: string, format: uuid } }
+        - { name: order_type_id, in: query, schema: { type: string, format: uuid } }
+        - { name: from, in: query, description: Order date from (inclusive)., schema: { type: string, format: date } }
+        - { name: to, in: query, description: Order date to (inclusive)., schema: { type: string, format: date } }
+        - { name: late, in: query, description: Open orders past their `required_by_at`., schema: { type: boolean, default: false } }
+        - { name: created_by, in: query, description: 'Pass `me` to show only orders created by the caller.', schema: { type: string, enum: [me] } }
+        - $ref: '#/components/parameters/Page'
+        - $ref: '#/components/parameters/PageSize'
+        - name: sort
+          in: query
+          description: 'Allowed: `created_at`, `order_date`, `required_by_at`, `number`, `grand_total`, `status`. Default `-created_at`.'
+          schema: { type: string }
+        - $ref: '#/components/parameters/Q'
+      responses:
+        '200':
+          description: A page of orders (without lines or history)
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/OrderPageEnvelope' }
+        '403': { $ref: '#/components/responses/Error' }
+        '422': { $ref: '#/components/responses/Error' }
+    post:
+      tags: [orders]
+      operationId: createOrder
+      summary: Create a draft bulk order
+      description: |
+        Requires `orders.order.manage` in `branch_id` (`403 BRANCH_ACCESS_DENIED`). Drafts have no
+        number (`draft_ref` only) and hold no stock reservations. Lines resolve bulk prices on the
+        branch's business date; line discounts need `orders.discount.apply` and manual prices need
+        `orders.price.override`. Audited.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/OrderInput' }
+      responses:
+        '201':
+          description: Created draft order
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/OrderEnvelope' }
+        '403': { $ref: '#/components/responses/Error' }
+        '422': { $ref: '#/components/responses/Error' }
+  /api/v1/orders/quote:
+    post:
+      tags: [orders]
+      operationId: quoteOrder
+      summary: Price and tax a bulk order without saving it
+      description: Requires `orders.order.manage` in `branch_id`. Uses the bulk channel on the branch's business date.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/OrderInput' }
+      responses:
+        '200':
+          description: Priced and taxed quote
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/SaleQuoteEnvelope' }
+        '403': { $ref: '#/components/responses/Error' }
+        '422': { $ref: '#/components/responses/Error' }
+  /api/v1/orders/{id}:
+    parameters:
+      - $ref: '#/components/parameters/Id'
+    get:
+      tags: [orders]
+      operationId: getOrder
+      summary: An order with its lines, reservations and status history
+      description: Requires `orders.order.view` in the order's branch.
+      responses:
+        '200':
+          description: The order
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/OrderEnvelope' }
+        '404': { $ref: '#/components/responses/Error' }
+    patch:
+      tags: [orders]
+      operationId: updateOrder
+      summary: Edit a draft or open order
+      description: |
+        Requires `orders.order.manage` in the order's branch and `version`. Drafts re-price resolved
+        lines and can change type, branch and customer. Open orders (`confirmed`, `in_progress`,
+        `ready`) before any dispatch or invoicing (`ORDER_LOCKED` otherwise) keep stored prices (R4)
+        and re-sync stock reservations (R1); removing a dispatched/invoiced line returns `LINE_IN_USE`;
+        increasing the total re-checks credit limits (`CREDIT_LIMIT_EXCEEDED`, override needs
+        `billing.credit.override`). Audited.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/OrderPatch' }
+      responses:
+        '200':
+          description: Updated order
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/OrderEnvelope' }
+        '403': { $ref: '#/components/responses/Error' }
+        '404': { $ref: '#/components/responses/Error' }
+        '409': { $ref: '#/components/responses/Error' }
+        '422': { $ref: '#/components/responses/Error' }
+    delete:
+      tags: [orders]
+      operationId: deleteOrder
+      summary: Delete a draft order (A19)
+      description: Requires `orders.order.manage` in the order's branch. Only drafts may be deleted (`409 INVALID_TRANSITION` otherwise); cancel confirmed orders instead. Audited.
+      responses:
+        '204': { description: Deleted }
+        '403': { $ref: '#/components/responses/Error' }
+        '404': { $ref: '#/components/responses/Error' }
+        '409': { $ref: '#/components/responses/Error' }
+  /api/v1/orders/{id}/confirm:
+    parameters:
+      - $ref: '#/components/parameters/Id'
+    post:
+      tags: [orders]
+      operationId: confirmOrder
+      summary: Confirm a draft order, allocate its number and reserve stock
+      description: |
+        Requires `orders.order.manage` in the order's branch and `version`. Re-prices non-manual
+        lines at the branch's business date (R4), checks `expected_total` (`409 PRICE_CHANGED`),
+        customer approval (`422 CUSTOMER_NOT_APPROVED`) and credit limits including other open
+        uninvoiced orders (`409 CREDIT_LIMIT_EXCEEDED`; `override_credit_limit` needs
+        `billing.credit.override`), allocates a gap-free `ORD` number, and creates soft stock
+        reservations (A1, R1). Audited.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/ConfirmInput' }
+      responses:
+        '200':
+          description: Confirmed order
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/OrderEnvelope' }
+        '403': { $ref: '#/components/responses/Error' }
+        '404': { $ref: '#/components/responses/Error' }
+        '409': { $ref: '#/components/responses/Error' }
+        '422': { $ref: '#/components/responses/Error' }
+  /api/v1/orders/{id}/start:
+    parameters:
+      - $ref: '#/components/parameters/Id'
+    post:
+      tags: [orders]
+      operationId: startOrder
+      summary: Move a confirmed order to in_progress
+      description: Requires `orders.order.manage` in the order's branch and `version`. Audited.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/TransitionInput' }
+      responses:
+        '200':
+          description: Order in progress
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/OrderEnvelope' }
+        '403': { $ref: '#/components/responses/Error' }
+        '404': { $ref: '#/components/responses/Error' }
+        '409': { $ref: '#/components/responses/Error' }
+        '422': { $ref: '#/components/responses/Error' }
+  /api/v1/orders/{id}/ready:
+    parameters:
+      - $ref: '#/components/parameters/Id'
+    post:
+      tags: [orders]
+      operationId: readyOrder
+      summary: Mark a confirmed or in_progress order as ready
+      description: Requires `orders.order.manage` in the order's branch and `version`. Audited.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/TransitionInput' }
+      responses:
+        '200':
+          description: Order ready
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/OrderEnvelope' }
+        '403': { $ref: '#/components/responses/Error' }
+        '404': { $ref: '#/components/responses/Error' }
+        '409': { $ref: '#/components/responses/Error' }
+        '422': { $ref: '#/components/responses/Error' }
+  /api/v1/orders/{id}/cancel:
+    parameters:
+      - $ref: '#/components/parameters/Id'
+    post:
+      tags: [orders]
+      operationId: cancelOrder
+      summary: Cancel an open order and release its reservations
+      description: |
+        Requires `orders.order.cancel` in the order's branch, `version` and a non-empty `reason`.
+        Only allowed when `supply_status` is `not_supplied` and `invoice_status` is `none`
+        (`409 ORDER_LOCKED` otherwise). Releases active stock reservations. Audited.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/TransitionInput' }
+      responses:
+        '200':
+          description: Cancelled order
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/OrderEnvelope' }
+        '403': { $ref: '#/components/responses/Error' }
+        '404': { $ref: '#/components/responses/Error' }
+        '409': { $ref: '#/components/responses/Error' }
+        '422': { $ref: '#/components/responses/Error' }
   /api/v1/tax/rule-sets:
     get:
       tags: [tax]
@@ -3855,7 +4144,9 @@ components:
                 PRICE_OVERLAP, DUPLICATE_SEQUENCE, UNIT_IN_USE, TAX_RULE_UNRESOLVED,
                 TAX_STATUTORY_BLOCK, TAX_RULES_NOT_RELEASED, FILE_NOT_UPLOADED,
                 FILE_INVALID, FILE_NOT_READY, LINK_INVALID, CONTENT_TYPE_MISMATCH,
-                SIZE_MISMATCH, NOTHING_TO_COMMIT,
+                SIZE_MISMATCH, NOTHING_TO_COMMIT, PRICE_CHANGED, CREDIT_LIMIT_EXCEEDED,
+                CUSTOMER_NOT_APPROVED, INVALID_TRANSITION, ORDER_LOCKED, LINE_IN_USE,
+                DUPLICATE_ORDER_TYPE, INSUFFICIENT_AVAILABLE_STOCK,
                 PAYLOAD_TOO_LARGE, SERVICE_UNAVAILABLE, INTERNAL_ERROR.
             message: { type: string }
             details:
@@ -4209,7 +4500,7 @@ components:
           items: { $ref: '#/components/schemas/BusinessEntity' }
     Branch:
       type: object
-      required: [id, business_entity_id, name, code, address, state_code, timezone, phone, status, is_default, negative_stock_policy, version]
+      required: [id, business_entity_id, name, code, address, state_code, timezone, phone, status, is_default, negative_stock_policy, reservation_enforcement, version]
       properties:
         id: { type: string, format: uuid }
         business_entity_id: { type: string, format: uuid }
@@ -4222,6 +4513,7 @@ components:
         status: { type: string, enum: [active, inactive] }
         is_default: { type: boolean }
         negative_stock_policy: { type: [string, 'null'], enum: [allow, warn, block, null], description: Overrides the business setting; null uses it }
+        reservation_enforcement: { type: [boolean, 'null'], description: Overrides the business setting (A1); null uses it }
         version: { type: integer }
     BranchInput:
       type: object
@@ -4236,6 +4528,7 @@ components:
         phone: { type: string, pattern: '^\+?[0-9]{7,15}$' }
         is_default: { type: boolean }
         negative_stock_policy: { type: [string, 'null'], enum: [allow, warn, block, null], description: Null uses the business setting }
+        reservation_enforcement: { type: [boolean, 'null'], description: Null uses the business setting (A1) }
     BranchUpdate:
       allOf:
         - $ref: '#/components/schemas/BranchInput'
@@ -5339,6 +5632,233 @@ components:
         success: { type: boolean, const: true }
         data: { type: array, items: { $ref: '#/components/schemas/CreditNote' } }
         meta: { $ref: '#/components/schemas/PageMeta' }
+    OrderType:
+      type: object
+      required: [id, key, name, is_system, stock_deduction_point, invoice_issuance_point, requires_delivery, requires_customer, active, position, updated_at, version]
+      properties:
+        id: { type: string, format: uuid }
+        key: { type: string }
+        name: { type: string }
+        is_system: { type: boolean }
+        stock_deduction_point: { type: string, enum: [dispatch, delivery, handover] }
+        invoice_issuance_point: { type: string, enum: [order_confirm, dispatch, handover] }
+        requires_delivery: { type: boolean }
+        requires_customer: { type: boolean }
+        active: { type: boolean }
+        position: { type: integer }
+        updated_at: { type: string, format: date-time }
+        version: { type: integer }
+    OrderTypeInput:
+      type: object
+      properties:
+        key: { type: string, pattern: '^[a-z][a-z0-9_]{1,29}$', description: Required on create; immutable on update }
+        name: { type: string, minLength: 1, maxLength: 60 }
+        stock_deduction_point: { type: string, enum: [dispatch, delivery, handover], description: Required on create; immutable on update }
+        requires_customer: { type: boolean }
+        active: { type: boolean }
+        position: { type: integer, minimum: 0, maximum: 999 }
+        version: { type: integer, description: Required on update }
+    OrderTypeEnvelope:
+      type: object
+      required: [success, data]
+      properties:
+        success: { type: boolean, const: true }
+        data: { $ref: '#/components/schemas/OrderType' }
+    OrderTypeListEnvelope:
+      type: object
+      required: [success, data]
+      properties:
+        success: { type: boolean, const: true }
+        data: { type: array, items: { $ref: '#/components/schemas/OrderType' } }
+    OrderAddress:
+      type: object
+      required: [address_id, label, line1, line2, city, state, state_code, postal_code, country]
+      properties:
+        address_id: { type: string, format: uuid }
+        label: { type: string }
+        line1: { type: string }
+        line2: { type: string }
+        city: { type: string }
+        state: { type: string }
+        state_code: { type: [string, 'null'] }
+        postal_code: { type: string }
+        country: { type: string }
+    Reservation:
+      type: object
+      required: [order_item_id, branch_id, qty, status, expires_at]
+      properties:
+        order_item_id: { type: string, format: uuid }
+        branch_id: { type: string, format: uuid }
+        qty: { type: string }
+        status: { type: string, enum: [active, released, consumed, expired] }
+        expires_at: { type: string, format: date-time }
+    OrderLine:
+      type: object
+      required: [id, position, variant_id, sku, name, hsn_code, unit, qty, unit_price, standard_price, price_source,
+        price_source_ref_id, price_overridden, discount_percent, discount, tax_rate, cess_rate, taxable_value,
+        cgst, sgst, igst, cess, tax_total, line_total, dispatched_qty, invoiced_qty, reservation, available]
+      properties:
+        id: { type: string, format: uuid }
+        position: { type: integer }
+        variant_id: { type: string, format: uuid }
+        sku: { type: string }
+        name: { type: string }
+        hsn_code: { type: [string, 'null'] }
+        unit:
+          type: object
+          required: [id, code]
+          properties:
+            id: { type: string, format: uuid }
+            code: { type: string }
+        qty: { type: string }
+        unit_price: { type: string }
+        standard_price: { type: string }
+        price_source: { type: string, enum: [customer_price, price_group, price_list, standard, manual] }
+        price_source_ref_id: { type: [string, 'null'], format: uuid }
+        price_overridden: { type: boolean }
+        discount_percent: { type: [string, 'null'] }
+        discount: { type: string }
+        tax_rate: { type: string }
+        cess_rate: { type: string }
+        taxable_value: { type: string }
+        cgst: { type: string }
+        sgst: { type: string }
+        igst: { type: string }
+        cess: { type: string }
+        tax_total: { type: string }
+        line_total: { type: string }
+        dispatched_qty: { type: string }
+        invoiced_qty: { type: string }
+        reservation: { oneOf: [{ $ref: '#/components/schemas/Reservation' }, { type: 'null' }] }
+        available: { type: [string, 'null'], description: Branch stock available now (on_hand − reserved); null if not stock-tracked }
+    StatusChange:
+      type: object
+      required: [from_status, to_status, actor, reason, at]
+      properties:
+        from_status: { type: [string, 'null'] }
+        to_status: { type: string }
+        actor: { oneOf: [{ $ref: '#/components/schemas/Ref' }, { type: 'null' }] }
+        reason: { type: string }
+        at: { type: string, format: date-time }
+    Order:
+      allOf:
+        - $ref: '#/components/schemas/InvoiceTotals'
+        - type: object
+          required: [id, number, draft_ref, order_type, branch, customer, customer_name, customer_phone, ship_to,
+            order_date, required_by_at, status, supply_status, invoice_status, late, doc_kind, place_of_supply_state,
+            inter_state, pricing_tax_mode, tax_rule_version, notes, line_count, created_by, created_at,
+            confirmed_by, confirmed_at, cancelled_by, cancelled_at, cancel_reason, updated_at, version]
+          properties:
+            id: { type: string, format: uuid }
+            number: { type: [string, 'null'], description: Null while draft }
+            draft_ref: { type: string }
+            order_type:
+              type: object
+              required: [id, key, name]
+              properties:
+                id: { type: string, format: uuid }
+                key: { type: string }
+                name: { type: string }
+            branch: { $ref: '#/components/schemas/StockBranchRef' }
+            customer: { oneOf: [{ $ref: '#/components/schemas/Ref' }, { type: 'null' }] }
+            customer_name: { type: string }
+            customer_phone: { type: [string, 'null'] }
+            ship_to: { oneOf: [{ $ref: '#/components/schemas/OrderAddress' }, { type: 'null' }] }
+            order_date: { type: string, format: date }
+            required_by_at: { type: [string, 'null'], format: date-time }
+            status: { type: string, enum: [draft, confirmed, in_progress, ready, completed, cancelled] }
+            supply_status: { type: string, enum: [not_supplied, in_transit, partially_supplied, supplied, delivery_failed, uncertain] }
+            invoice_status: { type: string, enum: [none, partial, full] }
+            late: { type: boolean }
+            doc_kind: { type: string, enum: [tax_invoice, bill_of_supply] }
+            place_of_supply_state: { type: string }
+            inter_state: { type: boolean }
+            pricing_tax_mode: { type: string, enum: [inclusive, exclusive] }
+            tax_rule_version: { type: string }
+            notes: { type: string }
+            line_count: { type: integer }
+            created_by: { $ref: '#/components/schemas/Ref' }
+            created_at: { type: string, format: date-time }
+            confirmed_by: { oneOf: [{ $ref: '#/components/schemas/Ref' }, { type: 'null' }] }
+            confirmed_at: { type: [string, 'null'], format: date-time }
+            cancelled_by: { oneOf: [{ $ref: '#/components/schemas/Ref' }, { type: 'null' }] }
+            cancelled_at: { type: [string, 'null'], format: date-time }
+            cancel_reason: { type: string }
+            updated_at: { type: string, format: date-time }
+            version: { type: integer }
+            lines:
+              type: array
+              description: Present on single order responses
+              items: { $ref: '#/components/schemas/OrderLine' }
+            history:
+              type: array
+              description: Present on single order responses
+              items: { $ref: '#/components/schemas/StatusChange' }
+    LineInput:
+      type: object
+      required: [variant_id, qty]
+      properties:
+        id: { type: [string, 'null'], format: uuid, description: Existing line ID to update in place (preserves price snapshot on confirmed orders) }
+        variant_id: { type: string, format: uuid }
+        qty: { type: string, description: Decimal as a string }
+        unit_price: { type: [string, 'null'], description: Manual price override; needs orders.price.override }
+        reset_price: { type: boolean, description: Drop a manual price and re-resolve }
+        discount_amount: { type: [string, 'null'], description: Needs orders.discount.apply }
+        discount_percent: { type: [string, 'null'], description: Not with discount_amount; needs orders.discount.apply }
+    OrderInput:
+      type: object
+      required: [order_type_id, branch_id, lines]
+      properties:
+        order_type_id: { type: string, format: uuid }
+        branch_id: { type: string, format: uuid }
+        customer_id: { type: [string, 'null'], format: uuid }
+        customer_name: { type: string, maxLength: 200 }
+        customer_phone: { type: [string, 'null'] }
+        ship_to_address_id: { type: [string, 'null'], format: uuid }
+        required_by_at: { type: [string, 'null'], format: date-time }
+        notes: { type: string, maxLength: 2000 }
+        lines: { type: array, minItems: 1, maxItems: 200, items: { $ref: '#/components/schemas/LineInput' } }
+    OrderPatch:
+      type: object
+      required: [version]
+      properties:
+        order_type_id: { type: string, format: uuid, description: Drafts only }
+        branch_id: { type: string, format: uuid, description: Drafts only }
+        customer_id: { type: [string, 'null'], format: uuid, description: Drafts only }
+        customer_name: { type: [string, 'null'], maxLength: 200 }
+        customer_phone: { type: [string, 'null'] }
+        ship_to_address_id: { type: [string, 'null'], format: uuid }
+        required_by_at: { type: [string, 'null'], format: date-time }
+        notes: { type: [string, 'null'], maxLength: 2000 }
+        lines: { type: array, minItems: 1, maxItems: 200, items: { $ref: '#/components/schemas/LineInput' } }
+        override_credit_limit: { type: boolean, description: Needs billing.credit.override }
+        version: { type: integer }
+    ConfirmInput:
+      type: object
+      required: [version]
+      properties:
+        expected_total: { type: [string, 'null'], description: Mismatch returns 409 PRICE_CHANGED }
+        override_credit_limit: { type: boolean, description: Needs billing.credit.override }
+        version: { type: integer }
+    TransitionInput:
+      type: object
+      required: [version]
+      properties:
+        reason: { type: string, maxLength: 500, description: Required when cancelling }
+        version: { type: integer }
+    OrderEnvelope:
+      type: object
+      required: [success, data]
+      properties:
+        success: { type: boolean, const: true }
+        data: { $ref: '#/components/schemas/Order' }
+    OrderPageEnvelope:
+      type: object
+      required: [success, data, meta]
+      properties:
+        success: { type: boolean, const: true }
+        data: { type: array, items: { $ref: '#/components/schemas/Order' } }
+        meta: { $ref: '#/components/schemas/PageMeta' }
     PageMeta:
       type: object
       required: [page, page_size, total, total_pages]
@@ -6154,7 +6674,8 @@ components:
         meta: { $ref: '#/components/schemas/PageMeta' }
     TenantSettings:
       type: object
-      required: [date_format, fy_start_month, enabled_modules, negative_stock_policy, pricing_tax_mode, round_off_step]
+      required: [date_format, fy_start_month, enabled_modules, negative_stock_policy, pricing_tax_mode, round_off_step,
+        reservation_enforcement, reservation_grace_hours, reservation_fallback_hours]
       properties:
         date_format: { type: string, enum: ['DD/MM/YYYY', 'MM/DD/YYYY', 'YYYY-MM-DD'] }
         fy_start_month: { type: integer, minimum: 1, maximum: 12 }
@@ -6162,6 +6683,9 @@ components:
         negative_stock_policy: { type: string, enum: [allow, warn, block], description: Whether stock may go below zero (A2); default warn }
         pricing_tax_mode: { type: string, enum: [inclusive, exclusive], description: Whether selling prices include tax; default inclusive }
         round_off_step: { type: [string, 'null'], enum: ['0.05', '0.50', '1.00', null], description: Invoice total rounding (A9); null = none; default 1.00 }
+        reservation_enforcement: { type: boolean, description: Whether sales and stock-outs are blocked from using reserved stock (A1); default false }
+        reservation_grace_hours: { type: integer, minimum: 0, maximum: 720, description: Hours after required_by_at before reservations expire (R1); default 24 }
+        reservation_fallback_hours: { type: integer, minimum: 1, maximum: 720, description: Hours after confirmation before reservations expire when required_by_at is null (R1); default 72 }
     TenantPatch:
       type: object
       required: [version]
@@ -6176,6 +6700,9 @@ components:
         negative_stock_policy: { type: string, enum: [allow, warn, block] }
         pricing_tax_mode: { type: string, enum: [inclusive, exclusive] }
         round_off_step: { type: [string, 'null'], enum: ['0.05', '0.50', '1.00', null] }
+        reservation_enforcement: { type: boolean }
+        reservation_grace_hours: { type: integer, minimum: 0, maximum: 720 }
+        reservation_fallback_hours: { type: integer, minimum: 1, maximum: 720 }
         version: { type: integer }
     OnboardingStep:
       type: object

@@ -159,6 +159,14 @@ erDiagram
 
 Retail sales are `orders` with `channel='retail'` — one order model, so reports, invoices and search are uniform.
 
+**As built (Phase 6A):**
+- **Deviation — retail vs bulk:** retail sales stay direct invoices issued at checkout (Phase 5B), so `orders`, `order_types`, `order_items`, `order_status_history` and `stock_reservations` serve the **bulk channel only**. `orders` omits `channel` and `fulfilment_status`, and `order_types` seeds `dc`, `cod`, `pickup` and `walkin` via `seed_order_types(tenant)` (no `retail` type).
+- **`order_types`:** `is_system`, `stock_deduction_point` (`dispatch`, `delivery`, `handover`), `invoice_issuance_point` (`order_confirm`, `dispatch`, `handover`, constrained to be ≤ the legal point for `stock_deduction_point`), `requires_delivery`, `requires_customer`, `active`, `position`, `version`.
+- **`orders`:** `number` is NULL while `status = 'draft'` and allocated gap-free (`ORD…` per business entity and FY) at confirmation; `draft_ref` is computed in the API. Stores bill-to snapshot (`customer_name`, `customer_phone`), `ship_to` JSONB, `order_date`, `required_by_at`, `status` (`draft`, `confirmed`, `in_progress`, `ready`, `completed`, `cancelled`), `supply_status`, `invoice_status`, GST/tax columns and totals, confirmation/cancellation metadata, and `version`. Trigger `orders_delete_guard` blocks deleting non-draft orders (A19).
+- **`order_items`:** item/unit snapshot (`sku`, `name`, `hsn_code`, `unit_id`, `unit_code`), `qty`, price snapshot (`unit_price`, `standard_price`, `price_source`, `price_source_ref_id`, `price_overridden`), `discount_percent`, `discount`, `pricing_context` JSONB, tax snapshot columns (`tax_class_id`, `tax_rate`, `cess_rate`, `taxable_value`, `cgst`, `sgst`, `igst`, `cess`, `tax_total`, `line_total`), `dispatched_qty` and `invoiced_qty` (`0 ≤ qty` checks, R10).
+- **`stock_reservations` & `expire_stock_reservations(p_limit)` (A1, R1):** partial unique index `(tenant_id, order_item_id, branch_id) WHERE status = 'active'` guarantees one active reservation per line. Because `stock_reservations` and `stock_balances` use `FORCE ROW LEVEL SECURITY`, `expire_stock_reservations(p_limit)` is a regular PL/pgSQL function (not `SECURITY DEFINER`, which `FORCE RLS` would still enforce against the function owner). Instead, explicit RLS policies (`platform_reservation_expiry ... TO nexus_platform USING (true) WITH CHECK (true)`) and `SELECT, UPDATE` grants let the worker run it cross-tenant on `nexus_platform` using `FOR UPDATE SKIP LOCKED`, adjust `stock_balances.reserved`, mark reservations `expired`, and write system `audit_logs` rows.
+- **Settings:** `tenant_settings` adds `reservation_enforcement`, `reservation_grace_hours` and `reservation_fallback_hours`; `branches` adds nullable `reservation_enforcement`.
+
 ## 6. Billing & receivables
 
 ```mermaid
