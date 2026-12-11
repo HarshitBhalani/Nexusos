@@ -88,6 +88,7 @@ type state struct {
 	shipToID      *uuid.UUID // a newly chosen address to snapshot
 	requiredBy    *time.Time
 	notes         string
+	quotationID   *uuid.UUID
 	lines         []LineInput
 }
 
@@ -97,11 +98,39 @@ type parsedLine struct {
 	price    *decimal.Decimal
 	discAmt  *decimal.Decimal
 	discPct  *decimal.Decimal
-	existing *Line
+	existing *snapshotLine
+}
+
+type snapshotLine struct {
+	id               uuid.UUID
+	variantID        uuid.UUID
+	unitPrice        string
+	standardPrice    string
+	priceSource      string
+	priceSourceRefID *uuid.UUID
+	priceOverridden  bool
+	discountPercent  *string
+	discount         string
+}
+
+func orderSnapshots(lines []Line) []snapshotLine {
+	out := make([]snapshotLine, len(lines))
+	for i, l := range lines {
+		out[i] = snapshotLine{
+			id: l.ID, variantID: l.VariantID, unitPrice: l.UnitPrice, standardPrice: l.StandardPrice,
+			priceSource: l.PriceSource, priceSourceRefID: l.PriceSourceRefID, priceOverridden: l.PriceOverridden,
+			discountPercent: l.DiscountPercent, discount: l.Discount,
+		}
+	}
+	return out
 }
 
 func validateState(st *state, f httpx.FieldErrors) []parsedLine {
-	if st.typeID == uuid.Nil {
+	return validateBody(st, true, f)
+}
+
+func validateBody(st *state, requireType bool, f httpx.FieldErrors) []parsedLine {
+	if requireType && st.typeID == uuid.Nil {
 		f.Add("order_type_id", "Choose an order type.")
 	}
 	if st.branchID == uuid.Nil {
@@ -246,17 +275,25 @@ func sameDec(a *decimal.Decimal, b *string) bool {
 	return a.Equal(decimal.RequireFromString(*b))
 }
 
-// priceLines prices st.lines for an order (draft: live prices; otherwise
-// stored ones), checking who may discount or change prices. date nil means
-// the branch's business date.
+// priceLines prices st.lines for an order (draft: live prices unless
+// converted from a quotation; otherwise stored ones), checking who may
+// discount or change prices. date nil means the branch's business date.
 func (s *Service) priceLines(ctx context.Context, tx pgx.Tx, st state, parsed []parsedLine, existing *Order,
 	date *time.Time) (billing.PricedCart, error) {
-	draft := existing == nil || existing.Status == StatusDraft
-	byID := map[uuid.UUID]*Line{}
+	var existingLines []snapshotLine
+	keepSnapshots := false
 	if existing != nil {
-		for i := range existing.Lines {
-			byID[existing.Lines[i].ID] = &existing.Lines[i]
-		}
+		existingLines = orderSnapshots(existing.Lines)
+		keepSnapshots = existing.Status != StatusDraft || existing.QuotationID != nil
+	}
+	return s.priceCartLines(ctx, tx, st.branchID, st.customerID, parsed, existingLines, keepSnapshots, date)
+}
+
+func (s *Service) priceCartLines(ctx context.Context, tx pgx.Tx, branchID uuid.UUID, customerID *uuid.UUID,
+	parsed []parsedLine, existingLines []snapshotLine, keepSnapshots bool, date *time.Time) (billing.PricedCart, error) {
+	byID := map[uuid.UUID]*snapshotLine{}
+	for i := range existingLines {
+		byID[existingLines[i].id] = &existingLines[i]
 	}
 	f := httpx.FieldErrors{}
 	needDiscount, needOverride := false, false
@@ -267,9 +304,9 @@ func (s *Service) priceLines(ctx context.Context, tx pgx.Tx, st state, parsed []
 			ex, ok := byID[*p.in.ID]
 			switch {
 			case !ok:
-				f.Add(fmt.Sprintf("lines[%d].id", i), "This line isn't on the order.")
+				f.Add(fmt.Sprintf("lines[%d].id", i), "This line isn't on the document.")
 				continue
-			case ex.VariantID != p.in.VariantID:
+			case ex.variantID != p.in.VariantID:
 				f.Add(fmt.Sprintf("lines[%d].variant_id", i), "To change the item, remove the line and add a new one.")
 				continue
 			}
@@ -277,13 +314,13 @@ func (s *Service) priceLines(ctx context.Context, tx pgx.Tx, st state, parsed []
 		}
 		cl := billing.CartLine{VariantID: p.in.VariantID, Qty: p.qty, DiscountAmount: p.discAmt, DiscountPercent: p.discPct}
 		ex := p.existing
-		if ex != nil && !p.in.ResetPrice && (ex.PriceOverridden || !draft) {
-			cl.Snapshot = &billing.PriceSnapshot{UnitPrice: decimal.RequireFromString(ex.UnitPrice),
-				StandardPrice: decimal.RequireFromString(ex.StandardPrice), Source: ex.PriceSource,
-				RefID: ex.PriceSourceRefID, Overridden: ex.PriceOverridden}
+		if ex != nil && !p.in.ResetPrice && (ex.priceOverridden || keepSnapshots) {
+			cl.Snapshot = &billing.PriceSnapshot{UnitPrice: decimal.RequireFromString(ex.unitPrice),
+				StandardPrice: decimal.RequireFromString(ex.standardPrice), Source: ex.priceSource,
+				RefID: ex.priceSourceRefID, Overridden: ex.priceOverridden}
 		}
 		if p.price != nil {
-			unchanged := ex != nil && p.price.Equal(decimal.RequireFromString(ex.UnitPrice)) && (ex.PriceOverridden || !draft)
+			unchanged := ex != nil && p.price.Equal(decimal.RequireFromString(ex.unitPrice)) && (ex.priceOverridden || keepSnapshots)
 			if !unchanged {
 				cl.UnitPrice, cl.Snapshot = p.price, nil
 				needOverride = true
@@ -294,9 +331,9 @@ func (s *Service) priceLines(ctx context.Context, tx pgx.Tx, st state, parsed []
 			case ex == nil:
 				needDiscount = true
 			case p.discPct != nil:
-				needDiscount = needDiscount || !sameDec(p.discPct, ex.DiscountPercent)
+				needDiscount = needDiscount || !sameDec(p.discPct, ex.discountPercent)
 			default:
-				needDiscount = needDiscount || ex.DiscountPercent != nil || !p.discAmt.Equal(decimal.RequireFromString(ex.Discount))
+				needDiscount = needDiscount || ex.discountPercent != nil || !p.discAmt.Equal(decimal.RequireFromString(ex.discount))
 			}
 		}
 		lines[i] = cl
@@ -304,13 +341,13 @@ func (s *Service) priceLines(ctx context.Context, tx pgx.Tx, st state, parsed []
 	if err := f.Err(); err != nil {
 		return billing.PricedCart{}, err
 	}
-	if needDiscount && !allowedIn(ctx, permissions.OrderDiscount, st.branchID) {
+	if needDiscount && !allowedIn(ctx, permissions.OrderDiscount, branchID) {
 		return billing.PricedCart{}, errForbidden("You can't give discounts on orders.")
 	}
-	if needOverride && !allowedIn(ctx, permissions.OrderPriceOverride, st.branchID) {
+	if needOverride && !allowedIn(ctx, permissions.OrderPriceOverride, branchID) {
 		return billing.PricedCart{}, errForbidden("You can't change prices on orders.")
 	}
-	return s.billing.PriceCartTx(ctx, tx, billing.CartInput{BranchID: st.branchID, CustomerID: st.customerID,
+	return s.billing.PriceCartTx(ctx, tx, billing.CartInput{BranchID: branchID, CustomerID: customerID,
 		Channel: "bulk", Date: date, Lines: lines})
 }
 
@@ -340,13 +377,13 @@ func writeOrder(ctx context.Context, tx pgx.Tx, id uuid.UUID, create bool, st st
 		if _, err := tx.Exec(ctx, `INSERT INTO orders (id, tenant_id, order_type_id, branch_id, business_entity_id,
 				customer_id, customer_name, customer_phone, ship_to, order_date, required_by_at, doc_kind,
 				place_of_supply_state, inter_state, pricing_tax_mode, tax_rule_version, discount_total, subtotal,
-				cgst_total, sgst_total, igst_total, cess_total, tax_total, round_off, grand_total, notes, created_by)
+				cgst_total, sgst_total, igst_total, cess_total, tax_total, round_off, grand_total, notes, quotation_id, created_by)
 			VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18, $19, $20, $21, $22,
-				$23, $24, $25, $26, $27)`,
+				$23, $24, $25, $26, $27, $28)`,
 			id, t.TenantID, st.typeID, st.branchID, priced.BusinessEntityID, st.customerID, st.customerName,
 			st.customerPhone, ship, date, st.requiredBy, q.DocKind, q.PlaceOfSupplyState, q.InterState,
 			q.PricingTaxMode, q.TaxRuleVersion, q.DiscountTotal, q.Subtotal, q.CGSTTotal, q.SGSTTotal, q.IGSTTotal,
-			q.CessTotal, q.TaxTotal, q.RoundOff, q.GrandTotal, st.notes, t.UserID); err != nil {
+			q.CessTotal, q.TaxTotal, q.RoundOff, q.GrandTotal, st.notes, st.quotationID, t.UserID); err != nil {
 			return err
 		}
 	} else {
@@ -368,7 +405,7 @@ func writeOrder(ctx context.Context, tx pgx.Tx, id uuid.UUID, create bool, st st
 	keep := map[uuid.UUID]bool{}
 	for _, p := range parsed {
 		if p.existing != nil {
-			keep[p.existing.ID] = true
+			keep[p.existing.id] = true
 		}
 	}
 	if existing != nil {
@@ -399,16 +436,20 @@ func writeOrder(ctx context.Context, tx pgx.Tx, id uuid.UUID, create bool, st st
 			pl.StandardPrice, pl.PriceSource, pl.PriceSourceRefID, pl.PriceOverridden, pct, pl.Discount, ctxJSON,
 			pl.TaxClassID, pl.TaxRate, pl.CessRate, pl.TaxableValue, pl.CGST, pl.SGST, pl.IGST, pl.Cess, pl.TaxTotal,
 			pl.LineTotal}
-		if p.existing != nil {
-			if decimal.RequireFromString(p.existing.DispatchedQty).GreaterThan(p.qty) {
-				return rowops.FieldErr(fmt.Sprintf("lines[%d].qty", i), "This is less than what was already dispatched.")
+		if !create && p.existing != nil {
+			if existing != nil {
+				for _, el := range existing.Lines {
+					if el.ID == p.existing.id && decimal.RequireFromString(el.DispatchedQty).GreaterThan(p.qty) {
+						return rowops.FieldErr(fmt.Sprintf("lines[%d].qty", i), "This is less than what was already dispatched.")
+					}
+				}
 			}
 			if _, err := tx.Exec(ctx, `UPDATE order_items SET position = $2, variant_id = $3, sku = $4, name = $5,
 					hsn_code = $6, unit_id = $7, unit_code = $8, qty = $9, unit_price = $10, standard_price = $11,
 					price_source = $12, price_source_ref_id = $13, price_overridden = $14, discount_percent = $15,
 					discount = $16, pricing_context = $17, tax_class_id = $18, tax_rate = $19, cess_rate = $20,
 					taxable_value = $21, cgst = $22, sgst = $23, igst = $24, cess = $25, tax_total = $26, line_total = $27
-				WHERE id = $1`, append([]any{p.existing.ID}, args...)...); err != nil {
+				WHERE id = $1`, append([]any{p.existing.id}, args...)...); err != nil {
 				return err
 			}
 			continue
@@ -707,6 +748,11 @@ func (s *Service) DeleteOrder(ctx context.Context, id uuid.UUID) error {
 		}
 		if o.Status != StatusDraft {
 			return apperr.Conflict("INVALID_TRANSITION", "Only drafts can be deleted; cancel a confirmed order instead.")
+		}
+		if o.QuotationID != nil {
+			if err := revertConvertedQuotation(ctx, tx, *o.QuotationID); err != nil {
+				return err
+			}
 		}
 		if _, err := tx.Exec(ctx, `DELETE FROM orders WHERE id = $1`, id); err != nil {
 			return err

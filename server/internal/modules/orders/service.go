@@ -155,19 +155,21 @@ type Order struct {
 	PricingTaxMode     string     `json:"pricing_tax_mode"`
 	TaxRuleVersion     string     `json:"tax_rule_version"`
 	billing.Totals
-	Notes        string         `json:"notes"`
-	LineCount    int            `json:"line_count"`
-	CreatedBy    Ref            `json:"created_by"`
-	CreatedAt    time.Time      `json:"created_at"`
-	ConfirmedBy  *Ref           `json:"confirmed_by"`
-	ConfirmedAt  *time.Time     `json:"confirmed_at"`
-	CancelledBy  *Ref           `json:"cancelled_by"`
-	CancelledAt  *time.Time     `json:"cancelled_at"`
-	CancelReason string         `json:"cancel_reason"`
-	UpdatedAt    time.Time      `json:"updated_at"`
-	Version      int            `json:"version"`
-	Lines        []Line         `json:"lines,omitempty"`
-	History      []StatusChange `json:"history,omitempty"`
+	Notes           string         `json:"notes"`
+	LineCount       int            `json:"line_count"`
+	QuotationID     *uuid.UUID     `json:"quotation_id"`
+	QuotationNumber *string        `json:"quotation_number"`
+	CreatedBy       Ref            `json:"created_by"`
+	CreatedAt       time.Time      `json:"created_at"`
+	ConfirmedBy     *Ref           `json:"confirmed_by"`
+	ConfirmedAt     *time.Time     `json:"confirmed_at"`
+	CancelledBy     *Ref           `json:"cancelled_by"`
+	CancelledAt     *time.Time     `json:"cancelled_at"`
+	CancelReason    string         `json:"cancel_reason"`
+	UpdatedAt       time.Time      `json:"updated_at"`
+	Version         int            `json:"version"`
+	Lines           []Line         `json:"lines,omitempty"`
+	History         []StatusChange `json:"history,omitempty"`
 }
 
 func errNotFound() error { return apperr.NotFound("Order not found.") }
@@ -221,13 +223,14 @@ const orderSelect = `SELECT o.id, o.number, ot.id, ot.key, ot.name, b.id, b.name
 	o.doc_kind, o.place_of_supply_state, o.inter_state, o.pricing_tax_mode, o.tax_rule_version,
 	o.discount_total::text, o.subtotal::text, o.cgst_total::text, o.sgst_total::text, o.igst_total::text,
 	o.cess_total::text, o.tax_total::text, o.round_off::text, o.grand_total::text, o.notes,
-	(SELECT count(*) FROM order_items i WHERE i.order_id = o.id),
+	(SELECT count(*) FROM order_items i WHERE i.order_id = o.id), q.id, q.number,
 	cu.id, cu.name, o.created_at, fu.id, fu.name, o.confirmed_at, xu.id, xu.name, o.cancelled_at, o.cancel_reason,
 	o.updated_at, o.version
 	FROM orders o
 	JOIN order_types ot ON ot.id = o.order_type_id
 	JOIN branches b ON b.id = o.branch_id
 	LEFT JOIN customers c ON c.id = o.customer_id
+	LEFT JOIN quotations q ON q.id = o.quotation_id
 	JOIN users cu ON cu.id = o.created_by
 	LEFT JOIN users fu ON fu.id = o.confirmed_by
 	LEFT JOIN users xu ON xu.id = o.cancelled_by`
@@ -246,7 +249,7 @@ func scanOrder(row pgx.Row) (Order, error) {
 	err := row.Scan(&o.ID, &o.Number, &o.Type.ID, &o.Type.Key, &o.Type.Name, &o.Branch.ID, &o.Branch.Name, &o.Branch.Code,
 		&cID, &cName, &o.CustomerName, &o.CustomerPhone, &shipTo, &date, &o.RequiredByAt, &o.Status, &o.SupplyStatus,
 		&o.InvoiceStatus, &o.Late, &o.DocKind, &o.PlaceOfSupplyState, &o.InterState, &o.PricingTaxMode, &o.TaxRuleVersion,
-		&disc, &sub, &cg, &sg, &ig, &cs, &tax, &ro, &g, &o.Notes, &o.LineCount,
+		&disc, &sub, &cg, &sg, &ig, &cs, &tax, &ro, &g, &o.Notes, &o.LineCount, &o.QuotationID, &o.QuotationNumber,
 		&o.CreatedBy.ID, &o.CreatedBy.Name, &o.CreatedAt, &fID, &fName, &o.ConfirmedAt, &xID, &xNm, &o.CancelledAt,
 		&o.CancelReason, &o.UpdatedAt, &o.Version)
 	if err != nil {
