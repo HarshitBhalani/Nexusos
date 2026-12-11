@@ -182,7 +182,12 @@ func testCtx(t *testing.T) context.Context {
 	return ctx
 }
 
-func discardLogger() *slog.Logger { return slog.New(slog.NewTextHandler(io.Discard, nil)) }
+func discardLogger() *slog.Logger {
+	if os.Getenv("IT_LOG") != "" {
+		return slog.New(slog.NewTextHandler(os.Stderr, &slog.HandlerOptions{Level: slog.LevelError}))
+	}
+	return slog.New(slog.NewTextHandler(io.Discard, nil))
+}
 
 // syncPermissions mirrors what `migrate up` does after migrating.
 func syncPermissions(ctx context.Context) error {

@@ -31,6 +31,7 @@ import (
 	"github.com/nexusos/nexusos/server/internal/modules/identity"
 	"github.com/nexusos/nexusos/server/internal/modules/inventory"
 	"github.com/nexusos/nexusos/server/internal/modules/onboarding"
+	"github.com/nexusos/nexusos/server/internal/modules/orders"
 	"github.com/nexusos/nexusos/server/internal/modules/org"
 	"github.com/nexusos/nexusos/server/internal/modules/pricing"
 	"github.com/nexusos/nexusos/server/internal/modules/receivables"
@@ -158,6 +159,7 @@ func newApp(t *testing.T, policy identity.Policy) *app {
 	dataSvc.SetQueue(inlineQueue{dataSvc})
 	requirePerm := func(key string) func(http.Handler) http.Handler { return middleware.RequirePermission(key, log) }
 	taxesSvc := taxes.NewService(txm, false)
+	billingSvc := billing.NewService(txm, taxesSvc, pricingSvc)
 	router := httpserver.NewRouter(httpserver.Deps{
 		Log: log, RequestTimeout: 10 * time.Second, System: sys,
 		AllowedOrigins: []string{"http://localhost:5173"},
@@ -179,8 +181,9 @@ func newApp(t *testing.T, policy identity.Policy) *app {
 			files.NewHandler(filesSvc, log),
 			dataio.NewHandler(dataSvc, log),
 			taxes.NewHandler(taxesSvc, log, requirePerm),
-			billing.NewHandler(billing.NewService(txm, taxesSvc, pricingSvc), log, requirePerm,
+			billing.NewHandler(billingSvc, log, requirePerm,
 				middleware.Idempotency(db, 24*time.Hour, log)),
+			orders.NewHandler(orders.NewService(txm, billingSvc), log, requirePerm),
 			receivables.NewHandler(receivables.NewService(txm), log, requirePerm),
 		},
 	})
