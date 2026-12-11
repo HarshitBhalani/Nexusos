@@ -53,6 +53,8 @@ State changes are explicit action endpoints, not generic PATCH of `status`:
 
 **As built (6B):** `GET|POST /quotations` (filters: `status`, `branch_id`, `customer_id`, `from`, `to`, `created_by=me`, `q`), `POST /quotations/quote`, `GET|PATCH|DELETE /quotations/{id}` (hard delete on drafts only, A19), `POST /quotations/{id}/send|approve|reject|convert` (`convert` creates a draft order carrying the quotation's R4 price snapshots). New code: `QUOTATION_EXPIRED`.
 
+**As built (6C):** `GET|POST /orders/{id}/transfers`, `GET /transfers` (`direction=incoming|outgoing`, `status`, `branch_id`, `order_id`, `q`), `GET /transfers/{id}`, `POST /transfers/{id}/accept|reject|cancel`. New codes: `TRANSFER_ALREADY_PENDING`, `TRANSFER_NOT_ELIGIBLE`.
+
 **Transfers**
 `POST /orders/{id}/transfers` · `GET /transfers?direction=incoming|outgoing` · `POST /transfers/{id}/accept|reject|cancel`
 

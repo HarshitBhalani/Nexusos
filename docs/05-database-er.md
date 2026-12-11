@@ -171,6 +171,10 @@ Retail sales are `orders` with `channel='retail'` — one order model, so report
 - **`quotations`, `quotation_items`, `quotation_status_history`:** `number` (`QT…`, gap-free) is NULL while `draft` and allocated on `send` (or direct `approve`). `quotation_date` is the branch business date (pricing date R4); `valid_until` (date) + `expires_at` (end of `valid_until` in the branch's timezone) drive expiry. Trigger `quotations_delete_guard` blocks deleting non-draft quotations (A19). `orders.quotation_id` links converted draft orders back to their quotation (reverting the quotation if the draft order is deleted).
 - **`expire_quotations(p_limit)`:** regular PL/pgSQL function called by the worker as `nexus_platform` using `FOR UPDATE SKIP LOCKED` and explicit platform RLS policies on `quotations` and `quotation_status_history`, marking lapsed `sent`/`approved` quotations as `expired` with status history and system `audit_logs` rows.
 
+**As built (Phase 6C):**
+- **`order_transfers`:** `from_branch_id`, `to_branch_id` (`CHECK from <> to`), `status` (`requested`, `accepted`, `rejected`, `cancelled`), `reason`, `decision_note`, `requested_*`, `decided_*`, `version`. Partial unique index `(tenant_id, order_id) WHERE status = 'requested'` allows at most one pending transfer per order. No DELETE grant to `nexus_app` (full transfer history kept). `orders.Cancel` closes any `requested` transfer under the order lock.
+- **Reservation move (R5):** `inventory.MoveReservations` locks active reservations (`FOR UPDATE`), marks source rows `released` (`transferred`), creates active destination rows preserving `expires_at`, updates `stock_balances.reserved` in `(branch, variant)` order, and enforces destination `reservation_enforcement` (A1). `order_transfer.*` events are written to `outbox_events` in the same transaction.
+
 ## 6. Billing & receivables
 
 ```mermaid

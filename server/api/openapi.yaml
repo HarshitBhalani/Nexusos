@@ -3300,7 +3300,8 @@ paths:
       description: |
         Requires `orders.order.cancel` in the order's branch, `version` and a non-empty `reason`.
         Only allowed when `supply_status` is `not_supplied` and `invoice_status` is `none`
-        (`409 ORDER_LOCKED` otherwise). Releases active stock reservations. Audited.
+        (`409 ORDER_LOCKED` otherwise). Releases active stock reservations and cancels any pending
+        transfer request. Audited.
       requestBody:
         required: true
         content:
@@ -3312,6 +3313,157 @@ paths:
           content:
             application/json:
               schema: { $ref: '#/components/schemas/OrderEnvelope' }
+        '403': { $ref: '#/components/responses/Error' }
+        '404': { $ref: '#/components/responses/Error' }
+        '409': { $ref: '#/components/responses/Error' }
+        '422': { $ref: '#/components/responses/Error' }
+  /api/v1/orders/{id}/transfers:
+    parameters:
+      - $ref: '#/components/parameters/Id'
+    get:
+      tags: [orders]
+      operationId: listOrderTransfers
+      summary: Transfer history for an order
+      description: Requires `orders.order.view` in the order's current branch or a transfer branch.
+      responses:
+        '200':
+          description: Transfers, newest first
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/OrderTransferListEnvelope' }
+        '404': { $ref: '#/components/responses/Error' }
+    post:
+      tags: [orders]
+      operationId: requestOrderTransfer
+      summary: Request transferring an eligible order to another branch (R3)
+      description: |
+        Requires `orders.order.transfer` in the order's current branch and `version`. Only open
+        orders with `supply_status = not_supplied`, no stock posted and no active/finalised invoice
+        may be transferred (`409 TRANSFER_NOT_ELIGIBLE`). At most one pending transfer is allowed per
+        order (`409 TRANSFER_ALREADY_PENDING`). Audited; emits `order_transfer.requested` to outbox.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/TransferRequestInput' }
+      responses:
+        '201':
+          description: Requested transfer
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/OrderTransferEnvelope' }
+        '403': { $ref: '#/components/responses/Error' }
+        '404': { $ref: '#/components/responses/Error' }
+        '409': { $ref: '#/components/responses/Error' }
+        '422': { $ref: '#/components/responses/Error' }
+  /api/v1/transfers:
+    get:
+      tags: [orders]
+      operationId: listTransfers
+      summary: Order transfers in the caller's branches
+      description: Requires `orders.order.view`. Filter by `direction=incoming|outgoing`, `status`, `branch_id` or `order_id`.
+      parameters:
+        - { name: direction, in: query, schema: { type: string, enum: [incoming, outgoing] } }
+        - { name: status, in: query, description: 'Comma-separated: `requested`, `accepted`, `rejected`, `cancelled`.', schema: { type: string } }
+        - { name: order_id, in: query, schema: { type: string, format: uuid } }
+        - { name: branch_id, in: query, schema: { type: string, format: uuid } }
+        - $ref: '#/components/parameters/Page'
+        - $ref: '#/components/parameters/PageSize'
+        - { name: sort, in: query, description: 'Allowed: `requested_at`, `decided_at`, `status`. Default `-requested_at`.', schema: { type: string } }
+        - $ref: '#/components/parameters/Q'
+      responses:
+        '200':
+          description: A page of transfers
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/OrderTransferPageEnvelope' }
+        '403': { $ref: '#/components/responses/Error' }
+        '422': { $ref: '#/components/responses/Error' }
+  /api/v1/transfers/{id}:
+    parameters:
+      - $ref: '#/components/parameters/Id'
+    get:
+      tags: [orders]
+      operationId: getTransfer
+      summary: An order transfer request
+      description: Requires `orders.order.view` in either the source or destination branch.
+      responses:
+        '200':
+          description: The transfer
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/OrderTransferEnvelope' }
+        '404': { $ref: '#/components/responses/Error' }
+  /api/v1/transfers/{id}/accept:
+    parameters:
+      - $ref: '#/components/parameters/Id'
+    post:
+      tags: [orders]
+      operationId: acceptTransfer
+      summary: Accept an incoming order transfer (R5)
+      description: |
+        Requires `orders.order.transfer` in the destination branch and `version`. Locks order →
+        transfer → stock balances in fixed order, re-checks R3 eligibility, releases source
+        reservations (`transferred`), creates destination reservations with the same expiry (enforcing
+        destination A1; `409 INSUFFICIENT_AVAILABLE_STOCK` rolls back the whole transfer), and moves
+        `orders.branch_id`. Audited; emits `order_transfer.accepted` to outbox.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/TransitionInput' }
+      responses:
+        '200':
+          description: Accepted transfer
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/OrderTransferEnvelope' }
+        '403': { $ref: '#/components/responses/Error' }
+        '404': { $ref: '#/components/responses/Error' }
+        '409': { $ref: '#/components/responses/Error' }
+        '422': { $ref: '#/components/responses/Error' }
+  /api/v1/transfers/{id}/reject:
+    parameters:
+      - $ref: '#/components/parameters/Id'
+    post:
+      tags: [orders]
+      operationId: rejectTransfer
+      summary: Reject an incoming order transfer
+      description: Requires `orders.order.transfer` in the destination branch, `version` and a non-empty `reason`. Audited; emits `order_transfer.rejected` to outbox.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/TransitionInput' }
+      responses:
+        '200':
+          description: Rejected transfer
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/OrderTransferEnvelope' }
+        '403': { $ref: '#/components/responses/Error' }
+        '404': { $ref: '#/components/responses/Error' }
+        '409': { $ref: '#/components/responses/Error' }
+        '422': { $ref: '#/components/responses/Error' }
+  /api/v1/transfers/{id}/cancel:
+    parameters:
+      - $ref: '#/components/parameters/Id'
+    post:
+      tags: [orders]
+      operationId: cancelTransfer
+      summary: Withdraw an outgoing order transfer request
+      description: Requires `orders.order.transfer` in the source branch and `version`. Audited; emits `order_transfer.cancelled` to outbox.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/TransitionInput' }
+      responses:
+        '200':
+          description: Cancelled transfer
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/OrderTransferEnvelope' }
         '403': { $ref: '#/components/responses/Error' }
         '404': { $ref: '#/components/responses/Error' }
         '409': { $ref: '#/components/responses/Error' }
@@ -4364,6 +4516,7 @@ components:
                 SIZE_MISMATCH, NOTHING_TO_COMMIT, PRICE_CHANGED, CREDIT_LIMIT_EXCEEDED,
                 CUSTOMER_NOT_APPROVED, INVALID_TRANSITION, ORDER_LOCKED, LINE_IN_USE,
                 DUPLICATE_ORDER_TYPE, INSUFFICIENT_AVAILABLE_STOCK, QUOTATION_EXPIRED,
+                TRANSFER_ALREADY_PENDING, TRANSFER_NOT_ELIGIBLE,
                 PAYLOAD_TOO_LARGE, SERVICE_UNAVAILABLE, INTERNAL_ERROR.
             message: { type: string }
             details:
@@ -6077,6 +6230,52 @@ components:
       properties:
         success: { type: boolean, const: true }
         data: { type: array, items: { $ref: '#/components/schemas/Order' } }
+        meta: { $ref: '#/components/schemas/PageMeta' }
+    OrderTransfer:
+      type: object
+      required: [id, order_id, order_number, order_status, from_branch, to_branch, status, reason, decision_note,
+        requested_by, requested_at, decided_by, decided_at, updated_at, version]
+      properties:
+        id: { type: string, format: uuid }
+        order_id: { type: string, format: uuid }
+        order_number: { type: [string, 'null'] }
+        order_status: { type: string, enum: [draft, confirmed, in_progress, ready, completed, cancelled] }
+        from_branch: { $ref: '#/components/schemas/StockBranchRef' }
+        to_branch: { $ref: '#/components/schemas/StockBranchRef' }
+        status: { type: string, enum: [requested, accepted, rejected, cancelled] }
+        reason: { type: string }
+        decision_note: { type: string }
+        requested_by: { $ref: '#/components/schemas/Ref' }
+        requested_at: { type: string, format: date-time }
+        decided_by: { oneOf: [{ $ref: '#/components/schemas/Ref' }, { type: 'null' }] }
+        decided_at: { type: [string, 'null'], format: date-time }
+        updated_at: { type: string, format: date-time }
+        version: { type: integer }
+    TransferRequestInput:
+      type: object
+      required: [to_branch_id, version]
+      properties:
+        to_branch_id: { type: string, format: uuid }
+        reason: { type: string, maxLength: 500 }
+        version: { type: integer }
+    OrderTransferEnvelope:
+      type: object
+      required: [success, data]
+      properties:
+        success: { type: boolean, const: true }
+        data: { $ref: '#/components/schemas/OrderTransfer' }
+    OrderTransferListEnvelope:
+      type: object
+      required: [success, data]
+      properties:
+        success: { type: boolean, const: true }
+        data: { type: array, items: { $ref: '#/components/schemas/OrderTransfer' } }
+    OrderTransferPageEnvelope:
+      type: object
+      required: [success, data, meta]
+      properties:
+        success: { type: boolean, const: true }
+        data: { type: array, items: { $ref: '#/components/schemas/OrderTransfer' } }
         meta: { $ref: '#/components/schemas/PageMeta' }
     QuotationLine:
       type: object
