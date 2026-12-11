@@ -65,6 +65,8 @@ tags:
     description: Point of sale — quoting and completing retail sales
   - name: orders
     description: Bulk orders, order types and stock reservations (A1, R1, R4, R9)
+  - name: quotations
+    description: Bulk sales quotations, approval workflow, expiry and conversion to orders (R4, A19)
   - name: receivables
     description: Customer balances, credit and statements (AR sub-ledger)
   - name: tax
@@ -3207,7 +3209,7 @@ paths:
       tags: [orders]
       operationId: deleteOrder
       summary: Delete a draft order (A19)
-      description: Requires `orders.order.manage` in the order's branch. Only drafts may be deleted (`409 INVALID_TRANSITION` otherwise); cancel confirmed orders instead. Audited.
+      description: Requires `orders.order.manage` in the order's branch. Only drafts may be deleted (`409 INVALID_TRANSITION` otherwise); cancel confirmed orders instead. Deleting a draft converted from a quotation returns the quotation to `approved` (or `expired`). Audited.
       responses:
         '204': { description: Deleted }
         '403': { $ref: '#/components/responses/Error' }
@@ -3307,6 +3309,221 @@ paths:
       responses:
         '200':
           description: Cancelled order
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/OrderEnvelope' }
+        '403': { $ref: '#/components/responses/Error' }
+        '404': { $ref: '#/components/responses/Error' }
+        '409': { $ref: '#/components/responses/Error' }
+        '422': { $ref: '#/components/responses/Error' }
+  /api/v1/quotations:
+    get:
+      tags: [quotations]
+      operationId: listQuotations
+      summary: Quotations in the caller's branches
+      description: Requires `orders.quotation.view`; members limited to some branches see only theirs.
+      parameters:
+        - { name: status, in: query, description: 'Comma-separated: `draft`, `sent`, `approved`, `rejected`, `expired`, `converted`.', schema: { type: string } }
+        - { name: branch_id, in: query, schema: { type: string, format: uuid } }
+        - { name: customer_id, in: query, schema: { type: string, format: uuid } }
+        - { name: from, in: query, description: Quotation date from (inclusive)., schema: { type: string, format: date } }
+        - { name: to, in: query, description: Quotation date to (inclusive)., schema: { type: string, format: date } }
+        - { name: created_by, in: query, description: 'Pass `me` to show only quotations created by the caller.', schema: { type: string, enum: [me] } }
+        - $ref: '#/components/parameters/Page'
+        - $ref: '#/components/parameters/PageSize'
+        - name: sort
+          in: query
+          description: 'Allowed: `created_at`, `quotation_date`, `valid_until`, `number`, `grand_total`, `status`. Default `-created_at`.'
+          schema: { type: string }
+        - $ref: '#/components/parameters/Q'
+      responses:
+        '200':
+          description: A page of quotations (without lines or history)
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/QuotationPageEnvelope' }
+        '403': { $ref: '#/components/responses/Error' }
+        '422': { $ref: '#/components/responses/Error' }
+    post:
+      tags: [quotations]
+      operationId: createQuotation
+      summary: Create a draft quotation
+      description: |
+        Requires `orders.quotation.manage` in `branch_id`. Drafts have no number (`draft_ref` only).
+        Lines resolve bulk prices on the branch's business date; discounts need `orders.discount.apply`
+        and manual prices need `orders.price.override`. `valid_until` defaults to 14 days ahead. Audited.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/QuotationInput' }
+      responses:
+        '201':
+          description: Created draft quotation
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/QuotationEnvelope' }
+        '403': { $ref: '#/components/responses/Error' }
+        '422': { $ref: '#/components/responses/Error' }
+  /api/v1/quotations/quote:
+    post:
+      tags: [quotations]
+      operationId: quoteQuotation
+      summary: Price and tax a quotation without saving it
+      description: Requires `orders.quotation.manage` in `branch_id`. Uses the bulk channel on the branch's business date.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/QuotationInput' }
+      responses:
+        '200':
+          description: Priced and taxed quote
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/SaleQuoteEnvelope' }
+        '403': { $ref: '#/components/responses/Error' }
+        '422': { $ref: '#/components/responses/Error' }
+  /api/v1/quotations/{id}:
+    parameters:
+      - $ref: '#/components/parameters/Id'
+    get:
+      tags: [quotations]
+      operationId: getQuotation
+      summary: A quotation with its lines and status history
+      description: Requires `orders.quotation.view` in the quotation's branch.
+      responses:
+        '200':
+          description: The quotation
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/QuotationEnvelope' }
+        '404': { $ref: '#/components/responses/Error' }
+    patch:
+      tags: [quotations]
+      operationId: updateQuotation
+      summary: Edit a draft quotation
+      description: |
+        Requires `orders.quotation.manage` in the quotation's branch and `version`. Only drafts may
+        be edited (`409 INVALID_TRANSITION` otherwise); non-manual lines re-price at today's bulk prices. Audited.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/QuotationPatch' }
+      responses:
+        '200':
+          description: Updated draft quotation
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/QuotationEnvelope' }
+        '403': { $ref: '#/components/responses/Error' }
+        '404': { $ref: '#/components/responses/Error' }
+        '409': { $ref: '#/components/responses/Error' }
+        '422': { $ref: '#/components/responses/Error' }
+    delete:
+      tags: [quotations]
+      operationId: deleteQuotation
+      summary: Delete a draft quotation (A19)
+      description: Requires `orders.quotation.manage` in the quotation's branch. Only drafts may be deleted (`409 INVALID_TRANSITION` otherwise). Audited.
+      responses:
+        '204': { description: Deleted }
+        '403': { $ref: '#/components/responses/Error' }
+        '404': { $ref: '#/components/responses/Error' }
+        '409': { $ref: '#/components/responses/Error' }
+  /api/v1/quotations/{id}/send:
+    parameters:
+      - $ref: '#/components/parameters/Id'
+    post:
+      tags: [quotations]
+      operationId: sendQuotation
+      summary: Send a draft quotation, allocate its QT number and lock its prices
+      description: |
+        Requires `orders.quotation.manage` in the quotation's branch and `version`. Re-prices
+        non-manual lines at today's bulk prices, checks `expected_total` (`409 PRICE_CHANGED`) and
+        allocates a gap-free `QT` number. Audited.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/SendQuotationInput' }
+      responses:
+        '200':
+          description: Sent quotation
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/QuotationEnvelope' }
+        '403': { $ref: '#/components/responses/Error' }
+        '404': { $ref: '#/components/responses/Error' }
+        '409': { $ref: '#/components/responses/Error' }
+        '422': { $ref: '#/components/responses/Error' }
+  /api/v1/quotations/{id}/approve:
+    parameters:
+      - $ref: '#/components/parameters/Id'
+    post:
+      tags: [quotations]
+      operationId: approveQuotation
+      summary: Mark a sent (or draft) quotation as approved
+      description: |
+        Requires `orders.quotation.approve` in the quotation's branch and `version`. Refuses
+        expired quotations with `409 QUOTATION_EXPIRED`. Approving a draft also allocates its `QT` number. Audited.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/TransitionInput' }
+      responses:
+        '200':
+          description: Approved quotation
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/QuotationEnvelope' }
+        '403': { $ref: '#/components/responses/Error' }
+        '404': { $ref: '#/components/responses/Error' }
+        '409': { $ref: '#/components/responses/Error' }
+        '422': { $ref: '#/components/responses/Error' }
+  /api/v1/quotations/{id}/reject:
+    parameters:
+      - $ref: '#/components/parameters/Id'
+    post:
+      tags: [quotations]
+      operationId: rejectQuotation
+      summary: Reject a sent or approved quotation
+      description: Requires `orders.quotation.approve` in the quotation's branch, `version` and a non-empty `reason`. Audited.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/TransitionInput' }
+      responses:
+        '200':
+          description: Rejected quotation
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/QuotationEnvelope' }
+        '403': { $ref: '#/components/responses/Error' }
+        '404': { $ref: '#/components/responses/Error' }
+        '409': { $ref: '#/components/responses/Error' }
+        '422': { $ref: '#/components/responses/Error' }
+  /api/v1/quotations/{id}/convert:
+    parameters:
+      - $ref: '#/components/parameters/Id'
+    post:
+      tags: [quotations]
+      operationId: convertQuotation
+      summary: Convert an approved quotation into a draft bulk order
+      description: |
+        Requires `orders.quotation.manage` and `orders.order.manage` in the quotation's branch and
+        `version`. Only still-valid approved quotations may be converted (`409 QUOTATION_EXPIRED` if
+        past `valid_until`). Carries forward the quotation's stored price snapshots verbatim (R4). Audited.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/ConvertQuotationInput' }
+      responses:
+        '201':
+          description: Created draft order
           content:
             application/json:
               schema: { $ref: '#/components/schemas/OrderEnvelope' }
@@ -4146,7 +4363,7 @@ components:
                 FILE_INVALID, FILE_NOT_READY, LINK_INVALID, CONTENT_TYPE_MISMATCH,
                 SIZE_MISMATCH, NOTHING_TO_COMMIT, PRICE_CHANGED, CREDIT_LIMIT_EXCEEDED,
                 CUSTOMER_NOT_APPROVED, INVALID_TRANSITION, ORDER_LOCKED, LINE_IN_USE,
-                DUPLICATE_ORDER_TYPE, INSUFFICIENT_AVAILABLE_STOCK,
+                DUPLICATE_ORDER_TYPE, INSUFFICIENT_AVAILABLE_STOCK, QUOTATION_EXPIRED,
                 PAYLOAD_TOO_LARGE, SERVICE_UNAVAILABLE, INTERNAL_ERROR.
             message: { type: string }
             details:
@@ -5746,8 +5963,8 @@ components:
         - type: object
           required: [id, number, draft_ref, order_type, branch, customer, customer_name, customer_phone, ship_to,
             order_date, required_by_at, status, supply_status, invoice_status, late, doc_kind, place_of_supply_state,
-            inter_state, pricing_tax_mode, tax_rule_version, notes, line_count, created_by, created_at,
-            confirmed_by, confirmed_at, cancelled_by, cancelled_at, cancel_reason, updated_at, version]
+            inter_state, pricing_tax_mode, tax_rule_version, notes, line_count, quotation_id, quotation_number,
+            created_by, created_at, confirmed_by, confirmed_at, cancelled_by, cancelled_at, cancel_reason, updated_at, version]
           properties:
             id: { type: string, format: uuid }
             number: { type: [string, 'null'], description: Null while draft }
@@ -5777,6 +5994,8 @@ components:
             tax_rule_version: { type: string }
             notes: { type: string }
             line_count: { type: integer }
+            quotation_id: { type: [string, 'null'], format: uuid }
+            quotation_number: { type: [string, 'null'] }
             created_by: { $ref: '#/components/schemas/Ref' }
             created_at: { type: string, format: date-time }
             confirmed_by: { oneOf: [{ $ref: '#/components/schemas/Ref' }, { type: 'null' }] }
@@ -5858,6 +6077,143 @@ components:
       properties:
         success: { type: boolean, const: true }
         data: { type: array, items: { $ref: '#/components/schemas/Order' } }
+        meta: { $ref: '#/components/schemas/PageMeta' }
+    QuotationLine:
+      type: object
+      required: [id, position, variant_id, sku, name, hsn_code, unit, qty, unit_price, standard_price, price_source,
+        price_source_ref_id, price_overridden, discount_percent, discount, tax_rate, cess_rate, taxable_value,
+        cgst, sgst, igst, cess, tax_total, line_total]
+      properties:
+        id: { type: string, format: uuid }
+        position: { type: integer }
+        variant_id: { type: string, format: uuid }
+        sku: { type: string }
+        name: { type: string }
+        hsn_code: { type: [string, 'null'] }
+        unit:
+          type: object
+          required: [id, code]
+          properties:
+            id: { type: string, format: uuid }
+            code: { type: string }
+        qty: { type: string }
+        unit_price: { type: string }
+        standard_price: { type: string }
+        price_source: { type: string, enum: [customer_price, price_group, price_list, standard, manual] }
+        price_source_ref_id: { type: [string, 'null'], format: uuid }
+        price_overridden: { type: boolean }
+        discount_percent: { type: [string, 'null'] }
+        discount: { type: string }
+        tax_rate: { type: string }
+        cess_rate: { type: string }
+        taxable_value: { type: string }
+        cgst: { type: string }
+        sgst: { type: string }
+        igst: { type: string }
+        cess: { type: string }
+        tax_total: { type: string }
+        line_total: { type: string }
+    Quotation:
+      allOf:
+        - $ref: '#/components/schemas/InvoiceTotals'
+        - type: object
+          required: [id, number, draft_ref, branch, customer, customer_name, customer_phone, ship_to,
+            quotation_date, valid_until, expires_at, status, expired, doc_kind, place_of_supply_state,
+            inter_state, pricing_tax_mode, tax_rule_version, notes, line_count, created_by, created_at,
+            sent_by, sent_at, decided_by, decided_at, decision_note, converted_order_id, converted_order_number,
+            updated_at, version]
+          properties:
+            id: { type: string, format: uuid }
+            number: { type: [string, 'null'], description: Null while draft }
+            draft_ref: { type: string }
+            branch: { $ref: '#/components/schemas/StockBranchRef' }
+            customer: { oneOf: [{ $ref: '#/components/schemas/Ref' }, { type: 'null' }] }
+            customer_name: { type: string }
+            customer_phone: { type: [string, 'null'] }
+            ship_to: { oneOf: [{ $ref: '#/components/schemas/OrderAddress' }, { type: 'null' }] }
+            quotation_date: { type: string, format: date }
+            valid_until: { type: string, format: date }
+            expires_at: { type: string, format: date-time }
+            status: { type: string, enum: [draft, sent, approved, rejected, expired, converted] }
+            expired: { type: boolean }
+            doc_kind: { type: string, enum: [tax_invoice, bill_of_supply] }
+            place_of_supply_state: { type: string }
+            inter_state: { type: boolean }
+            pricing_tax_mode: { type: string, enum: [inclusive, exclusive] }
+            tax_rule_version: { type: string }
+            notes: { type: string }
+            line_count: { type: integer }
+            created_by: { $ref: '#/components/schemas/Ref' }
+            created_at: { type: string, format: date-time }
+            sent_by: { oneOf: [{ $ref: '#/components/schemas/Ref' }, { type: 'null' }] }
+            sent_at: { type: [string, 'null'], format: date-time }
+            decided_by: { oneOf: [{ $ref: '#/components/schemas/Ref' }, { type: 'null' }] }
+            decided_at: { type: [string, 'null'], format: date-time }
+            decision_note: { type: string }
+            converted_order_id: { type: [string, 'null'], format: uuid }
+            converted_order_number: { type: [string, 'null'] }
+            updated_at: { type: string, format: date-time }
+            version: { type: integer }
+            lines:
+              type: array
+              description: Present on single quotation responses
+              items: { $ref: '#/components/schemas/QuotationLine' }
+            history:
+              type: array
+              description: Present on single quotation responses
+              items: { $ref: '#/components/schemas/StatusChange' }
+    QuotationInput:
+      type: object
+      required: [branch_id, lines]
+      properties:
+        branch_id: { type: string, format: uuid }
+        customer_id: { type: [string, 'null'], format: uuid }
+        customer_name: { type: string, maxLength: 200 }
+        customer_phone: { type: [string, 'null'] }
+        ship_to_address_id: { type: [string, 'null'], format: uuid }
+        valid_until: { type: [string, 'null'], format: date, description: Defaults to 14 days from the branch business date }
+        notes: { type: string, maxLength: 2000 }
+        lines: { type: array, minItems: 1, maxItems: 200, items: { $ref: '#/components/schemas/LineInput' } }
+    QuotationPatch:
+      type: object
+      required: [version]
+      properties:
+        branch_id: { type: string, format: uuid }
+        customer_id: { type: [string, 'null'], format: uuid }
+        customer_name: { type: [string, 'null'], maxLength: 200 }
+        customer_phone: { type: [string, 'null'] }
+        ship_to_address_id: { type: [string, 'null'], format: uuid }
+        valid_until: { type: string, format: date }
+        notes: { type: [string, 'null'], maxLength: 2000 }
+        lines: { type: array, minItems: 1, maxItems: 200, items: { $ref: '#/components/schemas/LineInput' } }
+        version: { type: integer }
+    SendQuotationInput:
+      type: object
+      required: [version]
+      properties:
+        expected_total: { type: [string, 'null'], description: Mismatch returns 409 PRICE_CHANGED }
+        version: { type: integer }
+    ConvertQuotationInput:
+      type: object
+      required: [order_type_id, version]
+      properties:
+        order_type_id: { type: string, format: uuid }
+        ship_to_address_id: { type: [string, 'null'], format: uuid }
+        required_by_at: { type: [string, 'null'], format: date-time }
+        notes: { type: [string, 'null'], maxLength: 2000 }
+        version: { type: integer }
+    QuotationEnvelope:
+      type: object
+      required: [success, data]
+      properties:
+        success: { type: boolean, const: true }
+        data: { $ref: '#/components/schemas/Quotation' }
+    QuotationPageEnvelope:
+      type: object
+      required: [success, data, meta]
+      properties:
+        success: { type: boolean, const: true }
+        data: { type: array, items: { $ref: '#/components/schemas/Quotation' } }
         meta: { $ref: '#/components/schemas/PageMeta' }
     PageMeta:
       type: object

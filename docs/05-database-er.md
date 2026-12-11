@@ -167,6 +167,10 @@ Retail sales are `orders` with `channel='retail'` — one order model, so report
 - **`stock_reservations` & `expire_stock_reservations(p_limit)` (A1, R1):** partial unique index `(tenant_id, order_item_id, branch_id) WHERE status = 'active'` guarantees one active reservation per line. Because `stock_reservations` and `stock_balances` use `FORCE ROW LEVEL SECURITY`, `expire_stock_reservations(p_limit)` is a regular PL/pgSQL function (not `SECURITY DEFINER`, which `FORCE RLS` would still enforce against the function owner). Instead, explicit RLS policies (`platform_reservation_expiry ... TO nexus_platform USING (true) WITH CHECK (true)`) and `SELECT, UPDATE` grants let the worker run it cross-tenant on `nexus_platform` using `FOR UPDATE SKIP LOCKED`, adjust `stock_balances.reserved`, mark reservations `expired`, and write system `audit_logs` rows.
 - **Settings:** `tenant_settings` adds `reservation_enforcement`, `reservation_grace_hours` and `reservation_fallback_hours`; `branches` adds nullable `reservation_enforcement`.
 
+**As built (Phase 6B):**
+- **`quotations`, `quotation_items`, `quotation_status_history`:** `number` (`QT…`, gap-free) is NULL while `draft` and allocated on `send` (or direct `approve`). `quotation_date` is the branch business date (pricing date R4); `valid_until` (date) + `expires_at` (end of `valid_until` in the branch's timezone) drive expiry. Trigger `quotations_delete_guard` blocks deleting non-draft quotations (A19). `orders.quotation_id` links converted draft orders back to their quotation (reverting the quotation if the draft order is deleted).
+- **`expire_quotations(p_limit)`:** regular PL/pgSQL function called by the worker as `nexus_platform` using `FOR UPDATE SKIP LOCKED` and explicit platform RLS policies on `quotations` and `quotation_status_history`, marking lapsed `sent`/`approved` quotations as `expired` with status history and system `audit_logs` rows.
+
 ## 6. Billing & receivables
 
 ```mermaid

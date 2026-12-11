@@ -51,6 +51,8 @@ State changes are explicit action endpoints, not generic PATCH of `status`:
 
 **As built (6A):** Retail stays invoice-at-checkout (POS); `orders` covers the bulk channel only. Endpoints: `GET|POST /order-types`, `PATCH /order-types/{id}`, `GET|POST /orders` (filters: `status`, `branch_id`, `customer_id`, `order_type_id`, `from`, `to`, `late`, `created_by=me`, `q`), `POST /orders/quote`, `GET|PATCH|DELETE /orders/{id}` (hard delete on drafts only, A19), `POST /orders/{id}/confirm|start|ready|cancel`. `PATCH /tenant` and `POST|PATCH /branches` expose `reservation_enforcement` (plus `reservation_grace_hours` and `reservation_fallback_hours` on tenant settings). New error codes: `DUPLICATE_ORDER_TYPE`, `ORDER_LOCKED`, `LINE_IN_USE`, `INSUFFICIENT_AVAILABLE_STOCK` (also on POS checkout and stock documents).
 
+**As built (6B):** `GET|POST /quotations` (filters: `status`, `branch_id`, `customer_id`, `from`, `to`, `created_by=me`, `q`), `POST /quotations/quote`, `GET|PATCH|DELETE /quotations/{id}` (hard delete on drafts only, A19), `POST /quotations/{id}/send|approve|reject|convert` (`convert` creates a draft order carrying the quotation's R4 price snapshots). New code: `QUOTATION_EXPIRED`.
+
 **Transfers**
 `POST /orders/{id}/transfers` · `GET /transfers?direction=incoming|outgoing` · `POST /transfers/{id}/accept|reject|cancel`
 
