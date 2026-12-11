@@ -17,6 +17,8 @@ const (
 	TypeEmailSend              = "email:send"
 	TypeMaintenanceAuthCleanup = "maintenance:auth_cleanup"
 	TypeMaintenanceAuditParts  = "maintenance:audit_partitions"
+	// TypeOrdersReservationExpiry releases lapsed stock reservations (R1).
+	TypeOrdersReservationExpiry = "orders:reservation_expiry"
 )
 
 // Queues (doc 02 §6).

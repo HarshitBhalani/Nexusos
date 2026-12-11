@@ -110,6 +110,26 @@ func run() error {
 		return nil
 	})
 
+	mux.HandleFunc(jobs.TypeOrdersReservationExpiry, func(ctx context.Context, _ *asynq.Task) error {
+		// Batches of 1000 until none are left; each batch is its own
+		// transaction and skips rows an order edit holds.
+		total := 0
+		for range 50 {
+			var n int
+			if err := pool.QueryRow(ctx, `SELECT expire_stock_reservations(1000)`).Scan(&n); err != nil {
+				return err
+			}
+			total += n
+			if n < 1000 {
+				break
+			}
+		}
+		if total > 0 {
+			log.InfoContext(ctx, "stock reservations expired", "count", total)
+		}
+		return nil
+	})
+
 	if err := registerDataTasks(ctx, cfg, mux, log); err != nil {
 		return err
 	}

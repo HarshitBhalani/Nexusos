@@ -54,15 +54,17 @@ func run() error {
 		},
 	})
 	periodic := []struct {
-		spec string
-		task string
+		spec   string
+		task   string
+		unique time.Duration
 	}{
-		{"@every 1h", jobs.TypeMaintenanceAuthCleanup},
-		{"@every 24h", jobs.TypeMaintenanceAuditParts},
+		{"@every 1h", jobs.TypeMaintenanceAuthCleanup, 30 * time.Minute},
+		{"@every 24h", jobs.TypeMaintenanceAuditParts, 30 * time.Minute},
+		{"@every 5m", jobs.TypeOrdersReservationExpiry, 4 * time.Minute},
 	}
 	for _, p := range periodic {
 		if _, err := s.Register(p.spec, asynq.NewTask(p.task, nil),
-			asynq.Queue(jobs.QueueBulk), asynq.Unique(30*time.Minute), asynq.MaxRetry(3)); err != nil {
+			asynq.Queue(jobs.QueueBulk), asynq.Unique(p.unique), asynq.MaxRetry(3)); err != nil {
 			return fmt.Errorf("register %s: %w", p.task, err)
 		}
 	}
