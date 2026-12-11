@@ -72,6 +72,14 @@ const (
 	PosDiscount      = "pos.discount.apply"
 	PosPriceOverride = "pos.price.override"
 	CreditNoteCreate = "billing.credit_note.create"
+
+	// Phase 6A: bulk orders and reservations.
+	OrderView          = "orders.order.view"
+	OrderManage        = "orders.order.manage"
+	OrderCancel        = "orders.order.cancel"
+	OrderDiscount      = "orders.discount.apply"
+	OrderPriceOverride = "orders.price.override"
+	OrderTypeManage    = "orders.type.manage"
 )
 
 var catalogue = []Permission{
@@ -121,6 +129,13 @@ var catalogue = []Permission{
 	{Key: PosDiscount, Module: "pos", Description: "Give line discounts at the point of sale", BranchScoped: true},
 	{Key: PosPriceOverride, Module: "pos", Description: "Change an item's selling price at the point of sale", BranchScoped: true, Sensitive: true},
 	{Key: CreditNoteCreate, Module: "billing", Description: "Take returns: issue credit notes and refunds", BranchScoped: true, Sensitive: true},
+
+	{Key: OrderView, Module: "orders", Description: "View bulk orders and their stock reservations", BranchScoped: true},
+	{Key: OrderManage, Module: "orders", Description: "Create and edit bulk orders, confirm them and move them through preparation", BranchScoped: true},
+	{Key: OrderCancel, Module: "orders", Description: "Cancel confirmed orders, releasing their reservations", BranchScoped: true, Sensitive: true},
+	{Key: OrderDiscount, Module: "orders", Description: "Give line discounts on orders", BranchScoped: true},
+	{Key: OrderPriceOverride, Module: "orders", Description: "Change an item's price on an order", BranchScoped: true, Sensitive: true},
+	{Key: OrderTypeManage, Module: "orders", Description: "Add, rename and switch off order types", Sensitive: true},
 }
 
 var byKey = func() map[string]Permission {

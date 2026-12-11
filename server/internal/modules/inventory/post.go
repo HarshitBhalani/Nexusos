@@ -92,7 +92,7 @@ func Post(ctx context.Context, tx pgx.Tx, src Source, moves []Movement, opt Post
 		m      Movement
 		before decimal.Decimal
 	}
-	var shortages []out
+	var shortages, reservedShort []out
 	for _, m := range ordered {
 		if m.Qty.IsZero() {
 			return fmt.Errorf("inventory: zero movement for variant %s", m.VariantID)
@@ -100,17 +100,18 @@ func Post(ctx context.Context, tx pgx.Tx, src Source, moves []Movement, opt Post
 		if !tracked[m.VariantID] {
 			continue
 		}
-		var afterText string
+		var afterText, reservedText string
 		if err := tx.QueryRow(ctx, `
 			INSERT INTO stock_balances (tenant_id, branch_id, variant_id, on_hand) VALUES ($1, $2, $3, $4)
 			ON CONFLICT (tenant_id, branch_id, variant_id) DO UPDATE SET on_hand = stock_balances.on_hand + EXCLUDED.on_hand
-			RETURNING on_hand::text`, t.TenantID, m.BranchID, m.VariantID, m.Qty).Scan(&afterText); err != nil {
+			RETURNING on_hand::text, reserved::text`, t.TenantID, m.BranchID, m.VariantID, m.Qty).Scan(&afterText, &reservedText); err != nil {
 			return fmt.Errorf("inventory: update balance: %w", err)
 		}
 		after, err := decimal.NewFromString(afterText)
 		if err != nil {
 			return err
 		}
+		reserved := decimal.RequireFromString(reservedText)
 		if _, err := tx.Exec(ctx, `INSERT INTO stock_movements (id, tenant_id, branch_id, variant_id, qty, movement_type,
 			source_type, source_id, balance_after, posted_by) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10)`,
 			uuid.Must(uuid.NewV7()), t.TenantID, m.BranchID, m.VariantID, m.Qty, m.Type, src.Type, src.ID, after,
@@ -119,6 +120,31 @@ func Post(ctx context.Context, tx pgx.Tx, src Source, moves []Movement, opt Post
 		}
 		if m.Qty.IsNegative() && after.IsNegative() {
 			shortages = append(shortages, out{m: m, before: after.Sub(m.Qty)})
+		}
+		// Taking out stock that confirmed orders hold (A1); "before" is what was available.
+		if m.Qty.IsNegative() && reserved.IsPositive() && after.Sub(reserved).IsNegative() {
+			reservedShort = append(reservedShort, out{m: m, before: after.Sub(m.Qty).Sub(reserved)})
+		}
+	}
+	if len(reservedShort) > 0 {
+		enforced, err := enforcedBranches(ctx, tx, shortageBranches(reservedShort, func(o out) uuid.UUID { return o.m.BranchID }))
+		if err != nil {
+			return err
+		}
+		details := []Shortage{}
+		for _, s := range reservedShort {
+			if !enforced[s.m.BranchID] {
+				continue
+			}
+			sku, name, err := variantLabel(ctx, tx, s.m.VariantID)
+			if err != nil {
+				return err
+			}
+			details = append(details, Shortage{BranchID: s.m.BranchID, VariantID: s.m.VariantID, SKU: sku, Name: name,
+				OnHand: money.Format(decimal.Max(s.before, decimal.Zero)), Requested: money.Format(s.m.Qty.Neg())})
+		}
+		if len(details) > 0 {
+			return errAvailable(details)
 		}
 	}
 	if len(shortages) == 0 {
@@ -140,10 +166,8 @@ func Post(ctx context.Context, tx pgx.Tx, src Source, moves []Movement, opt Post
 		default:
 			continue
 		}
-		var sku, name string
-		if err := tx.QueryRow(ctx, `SELECT v.sku, p.name || CASE WHEN v.name = '' THEN '' ELSE ' — ' || v.name END
-			FROM product_variants v JOIN products p ON p.id = v.product_id WHERE v.id = $1`, s.m.VariantID).
-			Scan(&sku, &name); err != nil {
+		sku, name, err := variantLabel(ctx, tx, s.m.VariantID)
+		if err != nil {
 			return err
 		}
 		details = append(details, Shortage{BranchID: s.m.BranchID, VariantID: s.m.VariantID, SKU: sku, Name: name,
@@ -168,6 +192,29 @@ func shortageBranches[T any](items []T, branch func(T) uuid.UUID) []uuid.UUID {
 		}
 	}
 	return ids
+}
+
+func variantLabel(ctx context.Context, tx pgx.Tx, id uuid.UUID) (sku, name string, err error) {
+	err = tx.QueryRow(ctx, `SELECT v.sku, p.name || CASE WHEN v.name = '' THEN '' ELSE ' — ' || v.name END
+		FROM product_variants v JOIN products p ON p.id = v.product_id WHERE v.id = $1`, id).Scan(&sku, &name)
+	return sku, name, err
+}
+
+// enforcedBranches reports which branches enforce reservations (A1): the
+// branch override, else the business setting.
+func enforcedBranches(ctx context.Context, tx pgx.Tx, branchIDs []uuid.UUID) (map[uuid.UUID]bool, error) {
+	rows, err := tx.Query(ctx, `SELECT b.id, COALESCE(b.reservation_enforcement, s.reservation_enforcement)
+		FROM branches b JOIN tenant_settings s ON s.tenant_id = b.tenant_id WHERE b.id = ANY($1)`, branchIDs)
+	if err != nil {
+		return nil, err
+	}
+	out := map[uuid.UUID]bool{}
+	var (
+		id uuid.UUID
+		on bool
+	)
+	_, err = pgx.ForEachRow(rows, []any{&id, &on}, func() error { out[id] = on; return nil })
+	return out, err
 }
 
 // trackedVariants maps each variant in moves to whether its product tracks stock.

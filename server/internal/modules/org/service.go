@@ -58,6 +58,13 @@ type Settings struct {
 	PricingTaxMode string `json:"pricing_tax_mode"`
 	// RoundOffStep rounds invoice totals (A9): "0.05", "0.50", "1.00", or null for no rounding.
 	RoundOffStep *string `json:"round_off_step"`
+	// ReservationEnforcement (A1): when on, sales and stock-outs can't use stock
+	// reserved for confirmed orders. Branches may override it.
+	ReservationEnforcement bool `json:"reservation_enforcement"`
+	// Reservations expire this long after an order's required-by time (R1).
+	ReservationGraceHours int `json:"reservation_grace_hours"`
+	// ...or this long after confirmation when there is no required-by time.
+	ReservationFallbackHours int `json:"reservation_fallback_hours"`
 }
 
 // PricingTaxModes are the values of the pricing tax mode setting.
@@ -78,13 +85,15 @@ var DateFormats = []string{"DD/MM/YYYY", "MM/DD/YYYY", "YYYY-MM-DD"}
 
 const tenantColumns = `t.id, t.name, t.slug, t.status, t.country, t.currency, t.timezone, t.state, t.city, t.created_at,
 	s.date_format, s.fy_start_month, s.enabled_modules, s.negative_stock_policy,
-	s.pricing_tax_mode, s.round_off_step::text, t.version`
+	s.pricing_tax_mode, s.round_off_step::text, s.reservation_enforcement, s.reservation_grace_hours,
+	s.reservation_fallback_hours, t.version`
 
 func scanTenant(row pgx.Row) (Tenant, error) {
 	var t Tenant
 	err := row.Scan(&t.ID, &t.Name, &t.Slug, &t.Status, &t.Country, &t.Currency, &t.Timezone, &t.State, &t.City,
 		&t.CreatedAt, &t.Settings.DateFormat, &t.Settings.FYStartMonth, &t.Settings.EnabledModules,
-		&t.Settings.NegativeStockPolicy, &t.Settings.PricingTaxMode, &t.Settings.RoundOffStep, &t.Version)
+		&t.Settings.NegativeStockPolicy, &t.Settings.PricingTaxMode, &t.Settings.RoundOffStep,
+		&t.Settings.ReservationEnforcement, &t.Settings.ReservationGraceHours, &t.Settings.ReservationFallbackHours, &t.Version)
 	if t.Settings.EnabledModules == nil {
 		t.Settings.EnabledModules = []string{}
 	}
@@ -104,17 +113,20 @@ func (s *Service) Tenant(ctx context.Context) (Tenant, error) {
 
 // TenantPatch changes the business profile and settings. Absent fields are kept.
 type TenantPatch struct {
-	Name           *string                `json:"name"`
-	Timezone       *string                `json:"timezone"`
-	State          httpx.Optional[string] `json:"state"`
-	City           httpx.Optional[string] `json:"city"`
-	DateFormat     *string                `json:"date_format"`
-	FYStartMonth   *int                   `json:"fy_start_month"`
-	EnabledModules *[]string              `json:"enabled_modules"`
-	NegativeStock  *string                `json:"negative_stock_policy"`
-	PricingTaxMode *string                `json:"pricing_tax_mode"`
-	RoundOffStep   httpx.Optional[string] `json:"round_off_step"`
-	Version        *int                   `json:"version"`
+	Name                     *string                `json:"name"`
+	Timezone                 *string                `json:"timezone"`
+	State                    httpx.Optional[string] `json:"state"`
+	City                     httpx.Optional[string] `json:"city"`
+	DateFormat               *string                `json:"date_format"`
+	FYStartMonth             *int                   `json:"fy_start_month"`
+	EnabledModules           *[]string              `json:"enabled_modules"`
+	NegativeStock            *string                `json:"negative_stock_policy"`
+	PricingTaxMode           *string                `json:"pricing_tax_mode"`
+	RoundOffStep             httpx.Optional[string] `json:"round_off_step"`
+	ReservationEnforcement   *bool                  `json:"reservation_enforcement"`
+	ReservationGraceHours    *int                   `json:"reservation_grace_hours"`
+	ReservationFallbackHours *int                   `json:"reservation_fallback_hours"`
+	Version                  *int                   `json:"version"`
 }
 
 func optionalText(o httpx.Optional[string], field string, max int, f httpx.FieldErrors) *string {
@@ -165,6 +177,12 @@ func (s *Service) UpdateTenant(ctx context.Context, in TenantPatch) (Tenant, err
 	}
 	if v := in.RoundOffStep.Ptr(); in.RoundOffStep.Set && v != nil && !slices.Contains(RoundOffSteps, *v) {
 		f.Add("round_off_step", "Use 0.05, 0.50 or 1.00, or null for no rounding.")
+	}
+	if v := in.ReservationGraceHours; v != nil && (*v < 0 || *v > 720) {
+		f.Add("reservation_grace_hours", "Use 0–720 hours.")
+	}
+	if v := in.ReservationFallbackHours; v != nil && (*v < 1 || *v > 720) {
+		f.Add("reservation_fallback_hours", "Use 1–720 hours.")
 	}
 	var modules []string
 	if in.EnabledModules != nil {
@@ -237,11 +255,22 @@ func (s *Service) UpdateTenant(ctx context.Context, in TenantPatch) (Tenant, err
 				set.RoundOffStep = &step
 			}
 		}
+		if in.ReservationEnforcement != nil {
+			set.ReservationEnforcement = *in.ReservationEnforcement
+		}
+		if in.ReservationGraceHours != nil {
+			set.ReservationGraceHours = *in.ReservationGraceHours
+		}
+		if in.ReservationFallbackHours != nil {
+			set.ReservationFallbackHours = *in.ReservationFallbackHours
+		}
 		if _, err := tx.Exec(ctx, `UPDATE tenant_settings SET date_format = $1, fy_start_month = $2, enabled_modules = $3,
-			negative_stock_policy = $4, pricing_tax_mode = $5, round_off_step = $6::numeric
+			negative_stock_policy = $4, pricing_tax_mode = $5, round_off_step = $6::numeric,
+			reservation_enforcement = $7, reservation_grace_hours = $8, reservation_fallback_hours = $9
 			WHERE tenant_id = app_current_tenant()`,
 			set.DateFormat, set.FYStartMonth, set.EnabledModules, set.NegativeStockPolicy,
-			set.PricingTaxMode, set.RoundOffStep); err != nil {
+			set.PricingTaxMode, set.RoundOffStep, set.ReservationEnforcement, set.ReservationGraceHours,
+			set.ReservationFallbackHours); err != nil {
 			return err
 		}
 		after, err = scanTenant(tx.QueryRow(ctx, `SELECT `+tenantColumns+`
@@ -497,7 +526,9 @@ type Branch struct {
 	IsDefault        bool      `json:"is_default"`
 	// NegativeStockPolicy overrides the business setting; null uses it.
 	NegativeStockPolicy *string `json:"negative_stock_policy"`
-	Version             int     `json:"version"`
+	// ReservationEnforcement overrides the business setting; null uses it.
+	ReservationEnforcement *bool `json:"reservation_enforcement"`
+	Version                int   `json:"version"`
 }
 
 type BranchInput struct {
@@ -512,7 +543,9 @@ type BranchInput struct {
 	Status           *string  `json:"status"` // update only
 	// NegativeStockPolicy: allow, warn, block, or null for the business setting.
 	NegativeStockPolicy httpx.Optional[string] `json:"negative_stock_policy"`
-	Version             *int                   `json:"version"` // required on update
+	// ReservationEnforcement: true, false, or null for the business setting.
+	ReservationEnforcement httpx.Optional[bool] `json:"reservation_enforcement"`
+	Version                *int                 `json:"version"` // required on update
 
 	entityID uuid.UUID
 }
@@ -579,6 +612,15 @@ func (in *BranchInput) normalise(update bool) error {
 }
 
 // negativeStockPolicy is the branch override to store: nil when absent or null.
+// reservationEnforcement is the branch override to store: nil (use the
+// business setting) when absent or null.
+func (in *BranchInput) reservationEnforcement() *bool {
+	if !in.ReservationEnforcement.Set {
+		return nil
+	}
+	return in.ReservationEnforcement.Ptr()
+}
+
 func (in *BranchInput) negativeStockPolicy() *string {
 	if !in.NegativeStockPolicy.Set {
 		return nil
@@ -594,13 +636,13 @@ func atoi2(s string) int {
 }
 
 const branchColumns = `id, business_entity_id, name, code, address, state_code, timezone, phone, status, is_default,
-	negative_stock_policy, version`
+	negative_stock_policy, reservation_enforcement, version`
 
 func scanBranch(row pgx.Row) (Branch, error) {
 	var b Branch
 	var addr []byte
 	if err := row.Scan(&b.ID, &b.BusinessEntityID, &b.Name, &b.Code, &addr, &b.StateCode, &b.Timezone, &b.Phone,
-		&b.Status, &b.IsDefault, &b.NegativeStockPolicy, &b.Version); err != nil {
+		&b.Status, &b.IsDefault, &b.NegativeStockPolicy, &b.ReservationEnforcement, &b.Version); err != nil {
 		return b, err
 	}
 	return b, json.Unmarshal(addr, &b.Address)
@@ -687,10 +729,10 @@ func (s *Service) CreateBranch(ctx context.Context, in BranchInput) (Branch, err
 		}
 		b, err = scanBranch(tx.QueryRow(ctx, `
 			INSERT INTO branches (id, tenant_id, business_entity_id, name, code, address, state_code, timezone, phone, is_default,
-			  negative_stock_policy)
-			VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11) RETURNING `+branchColumns,
+			  negative_stock_policy, reservation_enforcement)
+			VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12) RETURNING `+branchColumns,
 			uuid.Must(uuid.NewV7()), t.TenantID, in.entityID, in.Name, in.Code, addr, state, tz, in.Phone, isDefault,
-			in.negativeStockPolicy()))
+			in.negativeStockPolicy(), in.reservationEnforcement()))
 		if err != nil {
 			return branchWriteError(err)
 		}
@@ -739,6 +781,10 @@ func (s *Service) UpdateBranch(ctx context.Context, id uuid.UUID, in BranchInput
 		if in.Status != nil {
 			status = *in.Status
 		}
+		enforce := before.ReservationEnforcement
+		if in.ReservationEnforcement.Set {
+			enforce = in.ReservationEnforcement.Ptr()
+		}
 		negative := before.NegativeStockPolicy
 		if in.NegativeStockPolicy.Set {
 			negative = in.negativeStockPolicy()
@@ -764,9 +810,10 @@ func (s *Service) UpdateBranch(ctx context.Context, id uuid.UUID, in BranchInput
 		}
 		b, err = scanBranch(tx.QueryRow(ctx, `
 			UPDATE branches SET business_entity_id = $2, name = $3, code = $4, address = $5, state_code = $6,
-			  timezone = $7, phone = $8, status = $9, is_default = $10, negative_stock_policy = $11, version = version + 1
+			  timezone = $7, phone = $8, status = $9, is_default = $10, negative_stock_policy = $11,
+			  reservation_enforcement = $12, version = version + 1
 			WHERE id = $1 RETURNING `+branchColumns,
-			id, in.entityID, in.Name, in.Code, addr, state, tz, phone, status, isDefault, negative))
+			id, in.entityID, in.Name, in.Code, addr, state, tz, phone, status, isDefault, negative, enforce))
 		if err != nil {
 			return branchWriteError(err)
 		}

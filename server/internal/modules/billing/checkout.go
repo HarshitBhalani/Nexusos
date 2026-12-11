@@ -175,6 +175,17 @@ type cleanSaleLine struct {
 	price       *decimal.Decimal // override
 	discountAmt *decimal.Decimal
 	discountPct *decimal.Decimal
+	// snapshot keeps a price taken earlier (an order line, R4); never re-resolved.
+	snapshot *PriceSnapshot
+}
+
+// buildOpts says how a cart is priced: the channel price lists apply to and
+// the pricing date (nil = the branch's business date).
+type buildOpts struct {
+	branchID   uuid.UUID
+	customerID *uuid.UUID
+	channel    string
+	date       *time.Time
 }
 
 // needs reports which special permissions a cart uses.
@@ -283,9 +294,9 @@ func loadBuyer(ctx context.Context, tx pgx.Tx, id uuid.UUID) (buyer, error) {
 
 // build prices and taxes a cart on the branch's business date, in the
 // caller's transaction (R4, R6, A9).
-func (s *Service) build(ctx context.Context, tx pgx.Tx, in QuoteInput, lines []cleanSaleLine) (bill, error) {
+func (s *Service) build(ctx context.Context, tx pgx.Tx, in buildOpts, lines []cleanSaleLine) (bill, error) {
 	var b bill
-	branch, err := loadBranch(ctx, tx, in.BranchID, "branch_id")
+	branch, err := loadBranch(ctx, tx, in.branchID, "branch_id")
 	if err != nil {
 		return b, err
 	}
@@ -346,8 +357,11 @@ func (s *Service) build(ctx context.Context, tx pgx.Tx, in QuoteInput, lines []c
 	}
 
 	date := branch.Today
-	prices, err := s.pricing.ResolveTx(ctx, tx, pricing.ResolveInput{CustomerID: in.CustomerID, BranchID: in.BranchID,
-		Channel: "retail", VariantIDs: ids}, &date)
+	if in.date != nil {
+		date = *in.date
+	}
+	prices, err := s.pricing.ResolveTx(ctx, tx, pricing.ResolveInput{CustomerID: in.customerID, BranchID: in.branchID,
+		Channel: in.channel, VariantIDs: ids}, &date)
 	if err != nil {
 		return b, err
 	}
@@ -355,7 +369,7 @@ func (s *Service) build(ctx context.Context, tx pgx.Tx, in QuoteInput, lines []c
 	for i, l := range lines {
 		evalLines[i] = taxes.EvaluateLine{Key: fmt.Sprint(i), VariantID: l.variantID, TaxableValue: "0"}
 	}
-	b.prep, err = s.taxes.PrepareTx(ctx, tx, taxes.EvaluateInput{BranchID: in.BranchID, CustomerID: in.CustomerID,
+	b.prep, err = s.taxes.PrepareTx(ctx, tx, taxes.EvaluateInput{BranchID: in.branchID, CustomerID: in.customerID,
 		Lines: evalLines}, date)
 	if err != nil {
 		return b, err
@@ -369,9 +383,15 @@ func (s *Service) build(ctx context.Context, tx pgx.Tx, in QuoteInput, lines []c
 		pl := prices.Lines[i]
 		tl := b.prep.Lines[i]
 		price := decimal.RequireFromString(pl.UnitPrice)
-		if l.price != nil {
+		overridden := l.price != nil
+		switch {
+		case l.price != nil:
 			price = *l.price
 			pl.PriceSource, pl.PriceSourceRefID, pl.PriceSourceOwner = "manual", nil, nil
+		case l.snapshot != nil:
+			price, overridden = l.snapshot.UnitPrice, l.snapshot.Overridden
+			pl.PriceSource, pl.PriceSourceRefID, pl.PriceSourceOwner = l.snapshot.Source, l.snapshot.RefID, nil
+			pl.StandardPrice = money.Format(l.snapshot.StandardPrice)
 		}
 		gross := l.qty.Mul(price).Round(2)
 		discount := decimal.Zero
@@ -393,7 +413,7 @@ func (s *Service) build(ctx context.Context, tx pgx.Tx, in QuoteInput, lines []c
 		lr := gst.LineTax(d, gst.Line{TaxableValue: taxable, Rate: tl.Rate, CessRate: tl.CessRate})
 		bl := billLine{variantID: l.variantID, sku: it.sku, name: it.name, unitID: it.unitID, unitCode: it.unitCode,
 			qty: l.qty, price: pl, tax: tl, taxable: taxable, unitPrice: price,
-			standardPrice: decimal.RequireFromString(pl.StandardPrice), discount: discount, overridden: l.price != nil,
+			standardPrice: decimal.RequireFromString(pl.StandardPrice), discount: discount, overridden: overridden,
 			cgst: decimal.Zero, sgst: decimal.Zero, igst: decimal.Zero, cess: decimal.Zero, taxTotal: lr.TotalTax}
 		for _, c := range lr.Components {
 			switch c.Kind {
@@ -471,7 +491,7 @@ func (s *Service) Quote(ctx context.Context, in QuoteInput) (Quote, error) {
 				return err
 			}
 		}
-		b, err := s.build(ctx, tx, in, lines)
+		b, err := s.build(ctx, tx, buildOpts{branchID: in.BranchID, customerID: in.CustomerID, channel: "retail"}, lines)
 		if err != nil {
 			return err
 		}
@@ -603,7 +623,7 @@ func (s *Service) Checkout(ctx context.Context, in CheckoutInput) (InvoiceDetail
 			}
 			name, phone = buy.name, nil
 		}
-		b, err := s.build(ctx, tx, in.QuoteInput, lines)
+		b, err := s.build(ctx, tx, buildOpts{branchID: in.BranchID, customerID: in.CustomerID, channel: "retail"}, lines)
 		if err != nil {
 			return err
 		}
