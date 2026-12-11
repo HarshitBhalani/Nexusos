@@ -43,6 +43,8 @@ type Invoice struct {
 	AmountDue           string     `json:"amount_due"`
 	PosSessionID        *uuid.UUID `json:"pos_session_id"`
 	CounterStatus       *string    `json:"counter_status"`
+	IsEarly             bool       `json:"is_early"`
+	EarlyReason         string     `json:"early_reason"`
 	PaymentStatus       string     `json:"payment_status"`
 	Notes               string     `json:"notes"`
 	CreatedBy           Ref        `json:"created_by"`
@@ -87,7 +89,7 @@ const invoiceSelect = `SELECT i.id, i.doc_kind, i.channel, i.number, i.status, i
 	i.declaration, i.pricing_tax_mode, i.subtotal::text, i.cgst_total::text, i.sgst_total::text, i.igst_total::text,
 	i.cess_total::text, i.tax_total::text, i.round_off::text, i.grand_total::text, i.amount_paid::text, i.payment_status,
 	i.notes, u.id, u.name, i.finalised_at, i.created_at, i.version, i.discount_total::text, i.amount_credited::text,
-	i.pos_session_id, i.counter_status
+	i.pos_session_id, i.counter_status, i.is_early, i.early_reason
 	FROM invoices i
 	JOIN branches b ON b.id = i.branch_id
 	JOIN users u ON u.id = i.created_by
@@ -109,7 +111,7 @@ func scanInvoice(row pgx.Row) (Invoice, error) {
 		&invDate, &due, &v.SupplierGSTIN, &v.SupplierState, &v.PlaceOfSupplyState, &v.InterState, &v.TaxRuleVersion,
 		&v.TaxValidationStatus, &v.Declaration, &v.PricingTaxMode, &sub, &cg, &sg, &ig, &ce, &tax, &ro, &total, &paid,
 		&v.PaymentStatus, &v.Notes, &v.CreatedBy.ID, &v.CreatedBy.Name, &v.FinalisedAt, &v.CreatedAt, &v.Version,
-		&disc, &credited, &v.PosSessionID, &v.CounterStatus)
+		&disc, &credited, &v.PosSessionID, &v.CounterStatus, &v.IsEarly, &v.EarlyReason)
 	if err != nil {
 		return v, err
 	}

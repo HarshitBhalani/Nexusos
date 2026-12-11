@@ -88,6 +88,11 @@ const (
 
 	// Phase 6C: order transfers.
 	OrderTransfer = "orders.order.transfer"
+
+	// Phase 6D: dispatch, handover, supply status and early invoicing.
+	OrderDispatch        = "orders.dispatch.manage"
+	OrderSupplyUncertain = "orders.supply_status.set_uncertain"
+	InvoiceCreateEarly   = "billing.invoice.create_early"
 )
 
 var catalogue = []Permission{
@@ -149,6 +154,9 @@ var catalogue = []Permission{
 	{Key: QuotationManage, Module: "orders", Description: "Create, edit, send and convert quotations", BranchScoped: true},
 	{Key: QuotationApprove, Module: "orders", Description: "Approve or reject quotations", BranchScoped: true},
 	{Key: OrderTransfer, Module: "orders", Description: "Request, accept, reject and cancel branch transfers of bulk orders", BranchScoped: true, Sensitive: true},
+	{Key: OrderDispatch, Module: "orders", Description: "Dispatch and deliver bulk orders and mark handover", BranchScoped: true},
+	{Key: OrderSupplyUncertain, Module: "orders", Description: "Mark an order's supply status as uncertain", BranchScoped: true, Sensitive: true},
+	{Key: InvoiceCreateEarly, Module: "billing", Description: "Issue a bulk invoice earlier than the order type's legal issuance point", BranchScoped: true, Sensitive: true},
 }
 
 var byKey = func() map[string]Permission {

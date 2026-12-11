@@ -253,6 +253,74 @@ func MoveReservations(ctx context.Context, tx pgx.Tx, orderID, fromBranchID, toB
 	return nil
 }
 
+// ConsumeLine is one order item's quantity whose stock is being posted out.
+type ConsumeLine struct {
+	OrderItemID uuid.UUID
+	Qty         decimal.Decimal
+}
+
+// ConsumeOrderLines reduces or consumes active stock reservations on branchID
+// for items whose stock is being deducted (C2), updating stock_balances.reserved
+// in the same transaction before Post checks available stock.
+func ConsumeOrderLines(ctx context.Context, tx pgx.Tx, branchID uuid.UUID, items []ConsumeLine) error {
+	if len(items) == 0 {
+		return nil
+	}
+	itemIDs := make([]uuid.UUID, len(items))
+	need := make(map[uuid.UUID]decimal.Decimal, len(items))
+	for i, it := range items {
+		itemIDs[i] = it.OrderItemID
+		need[it.OrderItemID] = need[it.OrderItemID].Add(it.Qty)
+	}
+	rows, err := tx.Query(ctx, `SELECT id, order_item_id, variant_id, qty::text FROM stock_reservations
+		WHERE branch_id = $1 AND order_item_id = ANY($2) AND status = 'active' ORDER BY id FOR UPDATE`,
+		branchID, itemIDs)
+	if err != nil {
+		return err
+	}
+	type activeRes struct {
+		id, itemID, variant uuid.UUID
+		qty                 decimal.Decimal
+	}
+	var active []activeRes
+	var (
+		r   activeRes
+		qty string
+	)
+	if _, err := pgx.ForEachRow(rows, []any{&r.id, &r.itemID, &r.variant, &qty}, func() error {
+		r.qty = decimal.RequireFromString(qty)
+		active = append(active, r)
+		return nil
+	}); err != nil {
+		return err
+	}
+	if len(active) == 0 {
+		return nil
+	}
+	deltas := map[balanceKey]decimal.Decimal{}
+	for _, a := range active {
+		q := need[a.itemID]
+		if !q.IsPositive() {
+			continue
+		}
+		take := decimal.Min(a.qty, q)
+		rem := a.qty.Sub(take)
+		if rem.IsPositive() {
+			if _, err := tx.Exec(ctx, `UPDATE stock_reservations SET qty = $2 WHERE id = $1`, a.id, rem); err != nil {
+				return err
+			}
+		} else {
+			if _, err := tx.Exec(ctx, `UPDATE stock_reservations SET status = 'consumed' WHERE id = $1`, a.id); err != nil {
+				return err
+			}
+		}
+		k := balanceKey{branchID, a.variant}
+		deltas[k] = deltas[k].Sub(take)
+	}
+	_, err = applyReserved(ctx, tx, deltas)
+	return err
+}
+
 // ReleaseOrder releases every active reservation of an order with reason.
 func ReleaseOrder(ctx context.Context, tx pgx.Tx, orderID uuid.UUID, reason string) error {
 	rows, err := tx.Query(ctx, `UPDATE stock_reservations SET status = 'released', released_at = now(), released_reason = $2
