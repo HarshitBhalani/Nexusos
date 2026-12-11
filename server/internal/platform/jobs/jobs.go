@@ -19,6 +19,8 @@ const (
 	TypeMaintenanceAuditParts  = "maintenance:audit_partitions"
 	// TypeOrdersReservationExpiry releases lapsed stock reservations (R1).
 	TypeOrdersReservationExpiry = "orders:reservation_expiry"
+	// TypeQuotationsExpiry marks sent/approved quotations past valid_until as expired.
+	TypeQuotationsExpiry = "quotations:expiry"
 )
 
 // Queues (doc 02 §6).

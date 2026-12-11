@@ -111,23 +111,10 @@ func run() error {
 	})
 
 	mux.HandleFunc(jobs.TypeOrdersReservationExpiry, func(ctx context.Context, _ *asynq.Task) error {
-		// Batches of 1000 until none are left; each batch is its own
-		// transaction and skips rows an order edit holds.
-		total := 0
-		for range 50 {
-			var n int
-			if err := pool.QueryRow(ctx, `SELECT expire_stock_reservations(1000)`).Scan(&n); err != nil {
-				return err
-			}
-			total += n
-			if n < 1000 {
-				break
-			}
-		}
-		if total > 0 {
-			log.InfoContext(ctx, "stock reservations expired", "count", total)
-		}
-		return nil
+		return runExpiryJob(ctx, pool, log, `SELECT expire_stock_reservations(1000)`, "stock reservations expired")
+	})
+	mux.HandleFunc(jobs.TypeQuotationsExpiry, func(ctx context.Context, _ *asynq.Task) error {
+		return runExpiryJob(ctx, pool, log, `SELECT expire_quotations(1000)`, "quotations expired")
 	})
 
 	if err := registerDataTasks(ctx, cfg, mux, log); err != nil {
@@ -141,6 +128,25 @@ func run() error {
 	<-ctx.Done()
 	srv.Shutdown()
 	log.Info("stopped")
+	return nil
+}
+
+// runExpiryJob drains a PL/pgSQL expiry batch function up to 50×1000 rows per run.
+func runExpiryJob(ctx context.Context, pool *pgxpool.Pool, log *slog.Logger, query, label string) error {
+	total := 0
+	for range 50 {
+		var n int
+		if err := pool.QueryRow(ctx, query).Scan(&n); err != nil {
+			return err
+		}
+		total += n
+		if n < 1000 {
+			break
+		}
+	}
+	if total > 0 {
+		log.InfoContext(ctx, label, "count", total)
+	}
 	return nil
 }
 

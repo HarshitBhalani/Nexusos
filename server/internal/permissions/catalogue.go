@@ -80,6 +80,11 @@ const (
 	OrderDiscount      = "orders.discount.apply"
 	OrderPriceOverride = "orders.price.override"
 	OrderTypeManage    = "orders.type.manage"
+
+	// Phase 6B: quotations.
+	QuotationView    = "orders.quotation.view"
+	QuotationManage  = "orders.quotation.manage"
+	QuotationApprove = "orders.quotation.approve"
 )
 
 var catalogue = []Permission{
@@ -136,6 +141,10 @@ var catalogue = []Permission{
 	{Key: OrderDiscount, Module: "orders", Description: "Give line discounts on orders", BranchScoped: true},
 	{Key: OrderPriceOverride, Module: "orders", Description: "Change an item's price on an order", BranchScoped: true, Sensitive: true},
 	{Key: OrderTypeManage, Module: "orders", Description: "Add, rename and switch off order types", Sensitive: true},
+
+	{Key: QuotationView, Module: "orders", Description: "View quotations", BranchScoped: true},
+	{Key: QuotationManage, Module: "orders", Description: "Create, edit, send and convert quotations", BranchScoped: true},
+	{Key: QuotationApprove, Module: "orders", Description: "Approve or reject quotations", BranchScoped: true},
 }
 
 var byKey = func() map[string]Permission {
