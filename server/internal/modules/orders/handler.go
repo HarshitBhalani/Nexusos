@@ -49,6 +49,7 @@ func (h *Handler) Routes(r chi.Router) {
 	r.With(h.require(permissions.OrderCancel)).Post("/orders/{id}/cancel", h.transition((*Service).Cancel))
 
 	h.quotationRoutes(r)
+	h.transferRoutes(r)
 }
 
 func (h *Handler) fail(w http.ResponseWriter, r *http.Request, err error) {

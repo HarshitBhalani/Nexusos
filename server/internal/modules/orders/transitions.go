@@ -192,6 +192,11 @@ func (s *Service) move(ctx context.Context, id uuid.UUID, in TransitionInput, pe
 			if err := inventory.ReleaseOrder(ctx, tx, id, inventory.ReleaseCancelled); err != nil {
 				return err
 			}
+			if _, err := tx.Exec(ctx, `UPDATE order_transfers SET status = 'cancelled', decision_note = 'Order cancelled.',
+					decided_by = $2, decided_at = now(), version = version + 1
+				WHERE order_id = $1 AND status = 'requested'`, id, rowops.Tenancy(ctx).UserID); err != nil {
+				return err
+			}
 		} else if _, err := tx.Exec(ctx, `UPDATE orders SET status = $2, version = version + 1 WHERE id = $1`, id, to); err != nil {
 			return err
 		}
