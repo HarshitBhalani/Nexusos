@@ -3468,6 +3468,170 @@ paths:
         '404': { $ref: '#/components/responses/Error' }
         '409': { $ref: '#/components/responses/Error' }
         '422': { $ref: '#/components/responses/Error' }
+  /api/v1/dispatches:
+    get:
+      tags: [orders]
+      operationId: listDispatches
+      summary: Dispatches in the caller's branches
+      description: Requires `orders.order.view`.
+      parameters:
+        - { name: branch_id, in: query, schema: { type: string, format: uuid } }
+        - { name: customer_id, in: query, schema: { type: string, format: uuid } }
+        - { name: order_id, in: query, schema: { type: string, format: uuid } }
+        - { name: supply_status, in: query, description: 'Comma-separated: `in_transit`, `supplied`, `delivery_failed`, `uncertain`.', schema: { type: string } }
+        - { name: from, in: query, schema: { type: string, format: date } }
+        - { name: to, in: query, schema: { type: string, format: date } }
+        - $ref: '#/components/parameters/Page'
+        - $ref: '#/components/parameters/PageSize'
+        - { name: sort, in: query, description: 'Allowed: `dispatched_at`, `delivered_at`, `number`, `supply_status`. Default `-dispatched_at`.', schema: { type: string } }
+        - $ref: '#/components/parameters/Q'
+      responses:
+        '200':
+          description: A page of dispatches
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/DispatchPageEnvelope' }
+        '403': { $ref: '#/components/responses/Error' }
+        '422': { $ref: '#/components/responses/Error' }
+    post:
+      tags: [orders]
+      operationId: createDispatch
+      summary: Dispatch full or partial order lines and invoice at the legal point (R9, R10)
+      description: |
+        Requires `orders.dispatch.manage` in `branch_id`. Consolidates lines from one or more delivery
+        orders of the same customer and tax treatment. Posts `dispatch` stock movements (C2) for
+        `stock_deduction_point = dispatch` orders (consuming reservations) and finalises one invoice
+        for uninvoiced dispatched quantities. Idempotent. Audited.
+      parameters:
+        - $ref: '#/components/parameters/IdempotencyKey'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/DispatchInput' }
+      responses:
+        '201':
+          description: Created dispatch
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/DispatchEnvelope' }
+        '403': { $ref: '#/components/responses/Error' }
+        '409': { $ref: '#/components/responses/Error' }
+        '422': { $ref: '#/components/responses/Error' }
+  /api/v1/dispatches/{id}:
+    parameters:
+      - $ref: '#/components/parameters/Id'
+    get:
+      tags: [orders]
+      operationId: getDispatch
+      summary: A dispatch with its lines
+      description: Requires `orders.order.view` in the dispatch's branch.
+      responses:
+        '200':
+          description: The dispatch
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/DispatchEnvelope' }
+        '404': { $ref: '#/components/responses/Error' }
+  /api/v1/dispatches/{id}/deliver:
+    parameters:
+      - $ref: '#/components/parameters/Id'
+    post:
+      tags: [orders]
+      operationId: deliverDispatch
+      summary: Confirm delivery of a dispatch and post DC stock movements (C2)
+      description: |
+        Requires `orders.dispatch.manage` in the dispatch's branch and `version`. Consumes reservations
+        and posts `delivery` movements for orders with `stock_deduction_point = delivery`, sets
+        `supply_status = supplied`, and completes fully supplied & invoiced orders. Audited.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/DeliverInput' }
+      responses:
+        '200':
+          description: Delivered dispatch
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/DispatchEnvelope' }
+        '403': { $ref: '#/components/responses/Error' }
+        '404': { $ref: '#/components/responses/Error' }
+        '409': { $ref: '#/components/responses/Error' }
+        '422': { $ref: '#/components/responses/Error' }
+  /api/v1/orders/{id}/handover:
+    parameters:
+      - $ref: '#/components/parameters/Id'
+    post:
+      tags: [orders]
+      operationId: handoverOrder
+      summary: Hand over a pickup or walk-in bulk order (C2, R9)
+      description: |
+        Requires `orders.dispatch.manage` in the order's branch and `version`. Consumes reservations,
+        posts `handover` stock movements, finalises the invoice (requiring full payment for walk-ins),
+        and completes the order. Idempotent. Audited.
+      parameters:
+        - $ref: '#/components/parameters/IdempotencyKey'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/HandoverInput' }
+      responses:
+        '200':
+          description: Handed over order
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/OrderEnvelope' }
+        '403': { $ref: '#/components/responses/Error' }
+        '404': { $ref: '#/components/responses/Error' }
+        '409': { $ref: '#/components/responses/Error' }
+        '422': { $ref: '#/components/responses/Error' }
+  /api/v1/orders/{id}/supply-status:
+    parameters:
+      - $ref: '#/components/parameters/Id'
+    post:
+      tags: [orders]
+      operationId: setOrderSupplyStatus
+      summary: Mark an order's supply status as uncertain (R3)
+      description: Requires `orders.supply_status.set_uncertain` in the order's branch, `version` and a mandatory `reason`. Audited.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/SupplyStatusInput' }
+      responses:
+        '200':
+          description: Updated order
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/OrderEnvelope' }
+        '403': { $ref: '#/components/responses/Error' }
+        '404': { $ref: '#/components/responses/Error' }
+        '409': { $ref: '#/components/responses/Error' }
+        '422': { $ref: '#/components/responses/Error' }
+  /api/v1/invoices/early:
+    post:
+      tags: [billing]
+      operationId: createEarlyInvoice
+      summary: Issue an invoice before the order type's legal issuance point (A3, R3, R9)
+      description: Requires `billing.invoice.create_early` in `branch_id` and a mandatory `reason`. Locks order transfer eligibility. Idempotent. Audited.
+      parameters:
+        - $ref: '#/components/parameters/IdempotencyKey'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/EarlyInvoiceInput' }
+      responses:
+        '201':
+          description: The finalised early invoice
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/InvoiceDetailEnvelope' }
+        '403': { $ref: '#/components/responses/Error' }
+        '409': { $ref: '#/components/responses/Error' }
+        '422': { $ref: '#/components/responses/Error' }
   /api/v1/quotations:
     get:
       tags: [quotations]
@@ -4516,7 +4680,8 @@ components:
                 SIZE_MISMATCH, NOTHING_TO_COMMIT, PRICE_CHANGED, CREDIT_LIMIT_EXCEEDED,
                 CUSTOMER_NOT_APPROVED, INVALID_TRANSITION, ORDER_LOCKED, LINE_IN_USE,
                 DUPLICATE_ORDER_TYPE, INSUFFICIENT_AVAILABLE_STOCK, QUOTATION_EXPIRED,
-                TRANSFER_ALREADY_PENDING, TRANSFER_NOT_ELIGIBLE,
+                TRANSFER_ALREADY_PENDING, TRANSFER_NOT_ELIGIBLE, OVER_DISPATCH,
+                OVER_INVOICED, CONSOLIDATION_MISMATCH,
                 PAYLOAD_TOO_LARGE, SERVICE_UNAVAILABLE, INTERNAL_ERROR.
             message: { type: string }
             details:
@@ -5631,6 +5796,8 @@ components:
             amount_due: { type: string, description: grand_total − amount_paid − amount_credited }
             pos_session_id: { type: [string, 'null'], format: uuid }
             counter_status: { type: [string, 'null'], enum: [preparing, ready, handed_over, null] }
+            is_early: { type: boolean }
+            early_reason: { type: string }
             payment_status: { type: string, enum: [unpaid, partial, paid] }
             notes: { type: string }
             created_by: { $ref: '#/components/schemas/Ref' }
@@ -6024,6 +6191,7 @@ components:
         key: { type: string, pattern: '^[a-z][a-z0-9_]{1,29}$', description: Required on create; immutable on update }
         name: { type: string, minLength: 1, maxLength: 60 }
         stock_deduction_point: { type: string, enum: [dispatch, delivery, handover], description: Required on create; immutable on update }
+        invoice_issuance_point: { type: string, enum: [order_confirm, dispatch, handover], description: Optional on create (may only be order_confirm or the legal point for stock_deduction_point); immutable on update }
         requires_customer: { type: boolean }
         active: { type: boolean }
         position: { type: integer, minimum: 0, maximum: 999 }
@@ -6276,6 +6444,111 @@ components:
       properties:
         success: { type: boolean, const: true }
         data: { type: array, items: { $ref: '#/components/schemas/OrderTransfer' } }
+        meta: { $ref: '#/components/schemas/PageMeta' }
+    DispatchLineInput:
+      type: object
+      required: [order_id, order_item_id, qty]
+      properties:
+        order_id: { type: string, format: uuid }
+        order_item_id: { type: string, format: uuid }
+        qty: { type: string }
+    DispatchInput:
+      type: object
+      required: [branch_id, lines]
+      properties:
+        branch_id: { type: string, format: uuid }
+        lines: { type: array, minItems: 1, maxItems: 200, items: { $ref: '#/components/schemas/DispatchLineInput' } }
+        notes: { type: string, maxLength: 2000 }
+        allow_negative_stock: { type: boolean }
+        override_credit_limit: { type: boolean }
+    DeliverInput:
+      type: object
+      required: [version]
+      properties:
+        allow_negative_stock: { type: boolean }
+        reason: { type: string, maxLength: 500 }
+        version: { type: integer }
+    HandoverInput:
+      type: object
+      required: [version]
+      properties:
+        payments: { type: array, maxItems: 10, items: { $ref: '#/components/schemas/SalePaymentInput' } }
+        notes: { type: string, maxLength: 2000 }
+        allow_negative_stock: { type: boolean }
+        override_credit_limit: { type: boolean }
+        version: { type: integer }
+    SupplyStatusInput:
+      type: object
+      required: [supply_status, reason, version]
+      properties:
+        supply_status: { type: string, enum: [uncertain] }
+        reason: { type: string, minLength: 1, maxLength: 500 }
+        version: { type: integer }
+    EarlyInvoiceInput:
+      type: object
+      required: [branch_id, reason, lines]
+      properties:
+        branch_id: { type: string, format: uuid }
+        reason: { type: string, minLength: 1, maxLength: 500 }
+        lines: { type: array, minItems: 1, maxItems: 200, items: { $ref: '#/components/schemas/DispatchLineInput' } }
+        override_credit_limit: { type: boolean }
+    DispatchLine:
+      type: object
+      required: [id, order_id, order_number, order_item_id, variant_id, sku, name, unit, qty]
+      properties:
+        id: { type: string, format: uuid }
+        order_id: { type: string, format: uuid }
+        order_number: { type: [string, 'null'] }
+        order_item_id: { type: string, format: uuid }
+        variant_id: { type: string, format: uuid }
+        sku: { type: string }
+        name: { type: string }
+        unit:
+          type: object
+          required: [id, code]
+          properties:
+            id: { type: string, format: uuid }
+            code: { type: string }
+        qty: { type: string }
+    Dispatch:
+      type: object
+      required: [id, number, branch, business_entity_id, customer, place_of_supply_state, supply_status,
+        stock_posted_at, invoice_id, invoice_number, notes, line_count, dispatched_by, dispatched_at,
+        delivered_by, delivered_at, version]
+      properties:
+        id: { type: string, format: uuid }
+        number: { type: string }
+        branch: { $ref: '#/components/schemas/StockBranchRef' }
+        business_entity_id: { type: string, format: uuid }
+        customer: { $ref: '#/components/schemas/Ref' }
+        place_of_supply_state: { type: string }
+        supply_status: { type: string, enum: [in_transit, supplied, delivery_failed, uncertain] }
+        stock_posted_at: { type: [string, 'null'], format: date-time }
+        invoice_id: { type: [string, 'null'], format: uuid }
+        invoice_number: { type: [string, 'null'] }
+        notes: { type: string }
+        line_count: { type: integer }
+        dispatched_by: { $ref: '#/components/schemas/Ref' }
+        dispatched_at: { type: string, format: date-time }
+        delivered_by: { oneOf: [{ $ref: '#/components/schemas/Ref' }, { type: 'null' }] }
+        delivered_at: { type: [string, 'null'], format: date-time }
+        version: { type: integer }
+        lines:
+          type: array
+          description: Present on single dispatch responses
+          items: { $ref: '#/components/schemas/DispatchLine' }
+    DispatchEnvelope:
+      type: object
+      required: [success, data]
+      properties:
+        success: { type: boolean, const: true }
+        data: { $ref: '#/components/schemas/Dispatch' }
+    DispatchPageEnvelope:
+      type: object
+      required: [success, data, meta]
+      properties:
+        success: { type: boolean, const: true }
+        data: { type: array, items: { $ref: '#/components/schemas/Dispatch' } }
         meta: { $ref: '#/components/schemas/PageMeta' }
     QuotationLine:
       type: object

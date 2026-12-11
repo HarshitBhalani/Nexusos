@@ -175,6 +175,11 @@ Retail sales are `orders` with `channel='retail'` — one order model, so report
 - **`order_transfers`:** `from_branch_id`, `to_branch_id` (`CHECK from <> to`), `status` (`requested`, `accepted`, `rejected`, `cancelled`), `reason`, `decision_note`, `requested_*`, `decided_*`, `version`. Partial unique index `(tenant_id, order_id) WHERE status = 'requested'` allows at most one pending transfer per order. No DELETE grant to `nexus_app` (full transfer history kept). `orders.Cancel` closes any `requested` transfer under the order lock.
 - **Reservation move (R5):** `inventory.MoveReservations` locks active reservations (`FOR UPDATE`), marks source rows `released` (`transferred`), creates active destination rows preserving `expires_at`, updates `stock_balances.reserved` in `(branch, variant)` order, and enforces destination `reservation_enforcement` (A1). `order_transfer.*` events are written to `outbox_events` in the same transaction.
 
+**As built (Phase 6D):**
+- **`dispatches` & `dispatch_lines`:** `dispatches` (`number` `DSP…`, `supply_status` `in_transit|supplied|delivery_failed|uncertain`, `stock_posted_at`, `invoice_id`, `dispatched_*`, `delivered_*`) and `dispatch_lines` (`order_id`, `order_item_id`, `variant_id`, `qty`, `UNIQUE(tenant_id, dispatch_id, order_item_id)`).
+- **Invoice traceability (`invoices`, `invoice_items`, `invoice_orders`):** `invoices` adds `is_early` + `early_reason` (CHECK `early_reason` required when `is_early`); `invoice_items` adds `order_id`, `order_item_id`, `dispatch_line_id`; `invoice_orders` (`invoice_id`, `order_id`, `active`) links orders to invoices. `billing.CreateOrderInvoiceTx` creates finalised bulk invoices using the order line's stored price snapshot (R4) and posts AR ledger entries.
+- **Stock deduction (C2) & reservation consumption:** `inventory.ConsumeOrderLines` reduces/marks `consumed` active reservations before `inventory.Post` posts `dispatch`, `delivery` or `handover` movements.
+
 ## 6. Billing & receivables
 
 ```mermaid

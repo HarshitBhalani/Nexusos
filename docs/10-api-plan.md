@@ -55,6 +55,8 @@ State changes are explicit action endpoints, not generic PATCH of `status`:
 
 **As built (6C):** `GET|POST /orders/{id}/transfers`, `GET /transfers` (`direction=incoming|outgoing`, `status`, `branch_id`, `order_id`, `q`), `GET /transfers/{id}`, `POST /transfers/{id}/accept|reject|cancel`. New codes: `TRANSFER_ALREADY_PENDING`, `TRANSFER_NOT_ELIGIBLE`.
 
+**As built (6D):** `GET|POST /dispatches` (idempotent; supports partial and same-customer consolidated dispatch), `GET /dispatches/{id}`, `POST /dispatches/{id}/deliver`, `POST /orders/{id}/handover` (idempotent; walk-ins require full `payments`), `POST /orders/{id}/supply-status` (`uncertain`), `POST /invoices/early` (idempotent; reason required). `POST /order-types` accepts `invoice_issuance_point` (`order_confirm` or legal default). New codes: `OVER_DISPATCH`, `OVER_INVOICED`, `CONSOLIDATION_MISMATCH`.
+
 **Transfers**
 `POST /orders/{id}/transfers` · `GET /transfers?direction=incoming|outgoing` · `POST /transfers/{id}/accept|reject|cancel`
 
