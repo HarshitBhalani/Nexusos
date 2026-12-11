@@ -85,6 +85,9 @@ const (
 	QuotationView    = "orders.quotation.view"
 	QuotationManage  = "orders.quotation.manage"
 	QuotationApprove = "orders.quotation.approve"
+
+	// Phase 6C: order transfers.
+	OrderTransfer = "orders.order.transfer"
 )
 
 var catalogue = []Permission{
@@ -145,6 +148,7 @@ var catalogue = []Permission{
 	{Key: QuotationView, Module: "orders", Description: "View quotations", BranchScoped: true},
 	{Key: QuotationManage, Module: "orders", Description: "Create, edit, send and convert quotations", BranchScoped: true},
 	{Key: QuotationApprove, Module: "orders", Description: "Approve or reject quotations", BranchScoped: true},
+	{Key: OrderTransfer, Module: "orders", Description: "Request, accept, reject and cancel branch transfers of bulk orders", BranchScoped: true, Sensitive: true},
 }
 
 var byKey = func() map[string]Permission {

@@ -40,6 +40,7 @@ type Reservation struct {
 
 type heldRow struct {
 	id      uuid.UUID
+	branch  uuid.UUID
 	itemID  uuid.UUID
 	variant uuid.UUID
 	qty     decimal.Decimal
@@ -47,7 +48,7 @@ type heldRow struct {
 }
 
 func lockActive(ctx context.Context, tx pgx.Tx, orderID uuid.UUID) ([]heldRow, error) {
-	rows, err := tx.Query(ctx, `SELECT id, order_item_id, variant_id, qty::text, expires_at FROM stock_reservations
+	rows, err := tx.Query(ctx, `SELECT id, branch_id, order_item_id, variant_id, qty::text, expires_at FROM stock_reservations
 		WHERE order_id = $1 AND status = 'active' ORDER BY id FOR UPDATE`, orderID)
 	if err != nil {
 		return nil, err
@@ -57,7 +58,7 @@ func lockActive(ctx context.Context, tx pgx.Tx, orderID uuid.UUID) ([]heldRow, e
 		qty string
 		out []heldRow
 	)
-	_, err = pgx.ForEachRow(rows, []any{&h.id, &h.itemID, &h.variant, &qty, &h.expires}, func() error {
+	_, err = pgx.ForEachRow(rows, []any{&h.id, &h.branch, &h.itemID, &h.variant, &qty, &h.expires}, func() error {
 		h.qty = decimal.RequireFromString(qty)
 		out = append(out, h)
 		return nil
@@ -66,10 +67,11 @@ func lockActive(ctx context.Context, tx pgx.Tx, orderID uuid.UUID) ([]heldRow, e
 }
 
 type balanceKey struct{ branch, variant uuid.UUID }
+type balanceState struct{ onHand, reserved decimal.Decimal }
 
 // applyReserved changes stock_balances.reserved under the balance row locks,
 // in (branch, variant) order like Post, so the two can't deadlock.
-func applyReserved(ctx context.Context, tx pgx.Tx, deltas map[balanceKey]decimal.Decimal) error {
+func applyReserved(ctx context.Context, tx pgx.Tx, deltas map[balanceKey]decimal.Decimal) (map[balanceKey]balanceState, error) {
 	keys := make([]balanceKey, 0, len(deltas))
 	for k, d := range deltas {
 		if !d.IsZero() {
@@ -83,20 +85,25 @@ func applyReserved(ctx context.Context, tx pgx.Tx, deltas map[balanceKey]decimal
 		return strings.Compare(a.variant.String(), b.variant.String())
 	})
 	t := tc(ctx)
+	after := make(map[balanceKey]balanceState, len(keys))
 	for _, k := range keys {
 		// A release only lowers an existing row; the CHECK on reserved would
 		// reject a negative value in the INSERT half of an upsert.
 		sql := `INSERT INTO stock_balances (tenant_id, branch_id, variant_id, reserved) VALUES ($1, $2, $3, $4)
-			ON CONFLICT (tenant_id, branch_id, variant_id) DO UPDATE SET reserved = stock_balances.reserved + EXCLUDED.reserved`
+			ON CONFLICT (tenant_id, branch_id, variant_id) DO UPDATE SET reserved = stock_balances.reserved + EXCLUDED.reserved
+			RETURNING on_hand::text, reserved::text`
 		if deltas[k].IsNegative() {
 			sql = `UPDATE stock_balances SET reserved = reserved + $4
-				WHERE tenant_id = $1 AND branch_id = $2 AND variant_id = $3`
+				WHERE tenant_id = $1 AND branch_id = $2 AND variant_id = $3
+				RETURNING on_hand::text, reserved::text`
 		}
-		if _, err := tx.Exec(ctx, sql, t.TenantID, k.branch, k.variant, deltas[k]); err != nil {
-			return fmt.Errorf("inventory: update reserved: %w", err)
+		var oh, res string
+		if err := tx.QueryRow(ctx, sql, t.TenantID, k.branch, k.variant, deltas[k]).Scan(&oh, &res); err != nil {
+			return nil, fmt.Errorf("inventory: update reserved: %w", err)
 		}
+		after[k] = balanceState{onHand: decimal.RequireFromString(oh), reserved: decimal.RequireFromString(res)}
 	}
-	return nil
+	return after, nil
 }
 
 // SyncReservations makes an order's active reservations in branchID match
@@ -166,7 +173,84 @@ func SyncReservations(ctx context.Context, tx pgx.Tx, orderID, branchID uuid.UUI
 			add(l.VariantID, l.Qty)
 		}
 	}
-	return applyReserved(ctx, tx, deltas)
+	_, err = applyReserved(ctx, tx, deltas)
+	return err
+}
+
+// MoveReservations atomically releases an order's active reservations at
+// fromBranchID (reason transferred) and creates matching active reservations
+// at toBranchID with the original expiry (R5). If toBranchID enforces
+// reservations (A1) and lacks available stock, it returns
+// INSUFFICIENT_AVAILABLE_STOCK so the caller's transaction rolls back.
+func MoveReservations(ctx context.Context, tx pgx.Tx, orderID, fromBranchID, toBranchID uuid.UUID) error {
+	held, err := lockActive(ctx, tx, orderID)
+	if err != nil {
+		return err
+	}
+	if len(held) == 0 {
+		return nil
+	}
+	t := tc(ctx)
+	deltas := map[balanceKey]decimal.Decimal{}
+	destNeed := map[uuid.UUID]decimal.Decimal{}
+	variants := []uuid.UUID{}
+	for _, h := range held {
+		if h.branch != fromBranchID {
+			return fmt.Errorf("inventory: reservation %s is on branch %s, want %s", h.id, h.branch, fromBranchID)
+		}
+		if _, err := tx.Exec(ctx, `UPDATE stock_reservations SET status = 'released', released_at = now(),
+			released_reason = $2 WHERE id = $1`, h.id, ReleaseTransferred); err != nil {
+			return err
+		}
+		if _, err := tx.Exec(ctx, `INSERT INTO stock_reservations (id, tenant_id, branch_id, variant_id, order_id,
+			order_item_id, qty, expires_at) VALUES ($1, $2, $3, $4, $5, $6, $7, $8)`,
+			uuid.Must(uuid.NewV7()), t.TenantID, toBranchID, h.variant, orderID, h.itemID, h.qty, h.expires); err != nil {
+			return err
+		}
+		fk := balanceKey{fromBranchID, h.variant}
+		tk := balanceKey{toBranchID, h.variant}
+		deltas[fk] = deltas[fk].Sub(h.qty)
+		deltas[tk] = deltas[tk].Add(h.qty)
+		if _, seen := destNeed[h.variant]; !seen {
+			variants = append(variants, h.variant)
+		}
+		destNeed[h.variant] = destNeed[h.variant].Add(h.qty)
+	}
+	after, err := applyReserved(ctx, tx, deltas)
+	if err != nil {
+		return err
+	}
+	enforced, err := enforcedBranches(ctx, tx, []uuid.UUID{toBranchID})
+	if err != nil {
+		return err
+	}
+	if !enforced[toBranchID] {
+		return nil
+	}
+	details := []Shortage{}
+	for _, vid := range variants {
+		need := destNeed[vid]
+		b := after[balanceKey{toBranchID, vid}]
+		if b.onHand.Sub(b.reserved).IsNegative() {
+			sku, name, err := variantLabel(ctx, tx, vid)
+			if err != nil {
+				return err
+			}
+			availBefore := b.onHand.Sub(b.reserved.Sub(need))
+			details = append(details, Shortage{
+				BranchID:  toBranchID,
+				VariantID: vid,
+				SKU:       sku,
+				Name:      name,
+				OnHand:    money.Format(decimal.Max(availBefore, decimal.Zero)),
+				Requested: money.Format(need),
+			})
+		}
+	}
+	if len(details) > 0 {
+		return errAvailable(details)
+	}
+	return nil
 }
 
 // ReleaseOrder releases every active reservation of an order with reason.
@@ -187,7 +271,8 @@ func ReleaseOrder(ctx context.Context, tx pgx.Tx, orderID uuid.UUID, reason stri
 	}); err != nil {
 		return err
 	}
-	return applyReserved(ctx, tx, deltas)
+	_, err = applyReserved(ctx, tx, deltas)
+	return err
 }
 
 // OrderReservations returns the latest reservation of each line of an order
