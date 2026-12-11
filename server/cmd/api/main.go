@@ -167,7 +167,8 @@ func run() error {
 			taxes.NewHandler(taxesSvc, log, requirePerm),
 			billing.NewHandler(billingSvc, log, requirePerm,
 				middleware.Idempotency(pool, 24*time.Hour, log)),
-			orders.NewHandler(orders.NewService(txm, billingSvc), log, requirePerm),
+			orders.NewHandler(orders.NewService(txm, billingSvc), log, requirePerm,
+				middleware.Idempotency(pool, 24*time.Hour, log)),
 			receivables.NewHandler(receivables.NewService(txm), log, requirePerm),
 		},
 	})

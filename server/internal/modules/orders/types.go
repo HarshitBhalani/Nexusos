@@ -42,13 +42,14 @@ type OrderType struct {
 // OrderTypeInput creates a custom type; on update only name, active,
 // position and requires_customer may change (version required).
 type OrderTypeInput struct {
-	Key                 *string `json:"key"`
-	Name                *string `json:"name"`
-	StockDeductionPoint *string `json:"stock_deduction_point"`
-	RequiresCustomer    *bool   `json:"requires_customer"`
-	Active              *bool   `json:"active"`
-	Position            *int    `json:"position"`
-	Version             *int    `json:"version"`
+	Key                  *string `json:"key"`
+	Name                 *string `json:"name"`
+	StockDeductionPoint  *string `json:"stock_deduction_point"`
+	InvoiceIssuancePoint *string `json:"invoice_issuance_point"`
+	RequiresCustomer     *bool   `json:"requires_customer"`
+	Active               *bool   `json:"active"`
+	Position             *int    `json:"position"`
+	Version              *int    `json:"version"`
 }
 
 const typeColumns = `id, key, name, is_system, stock_deduction_point, invoice_issuance_point, requires_delivery,
@@ -110,6 +111,12 @@ func validateType(in OrderTypeInput, create bool, f httpx.FieldErrors) {
 		case !slices.Contains(DeductionPoints, *in.StockDeductionPoint):
 			f.Add("stock_deduction_point", "Use dispatch, delivery or handover.")
 		}
+		if in.InvoiceIssuancePoint != nil && in.StockDeductionPoint != nil && slices.Contains(DeductionPoints, *in.StockDeductionPoint) {
+			legal := legalIssuance(*in.StockDeductionPoint)
+			if *in.InvoiceIssuancePoint != "order_confirm" && *in.InvoiceIssuancePoint != legal {
+				f.Add("invoice_issuance_point", "Use order_confirm or "+legal+" (invoices can't be issued later than the legal point).")
+			}
+		}
 		return
 	}
 	if in.Version == nil {
@@ -120,6 +127,9 @@ func validateType(in OrderTypeInput, create bool, f httpx.FieldErrors) {
 	}
 	if in.StockDeductionPoint != nil {
 		f.Add("stock_deduction_point", "The stock deduction point can't be changed; add a new type instead.")
+	}
+	if in.InvoiceIssuancePoint != nil {
+		f.Add("invoice_issuance_point", "The invoice issuance point can't be changed; add a new type instead.")
 	}
 }
 
@@ -143,6 +153,10 @@ func (s *Service) CreateOrderType(ctx context.Context, in OrderTypeInput) (Order
 	err := s.tx.WithTenantTx(ctx, func(tx pgx.Tx) error {
 		t := rowops.Tenancy(ctx)
 		point := *in.StockDeductionPoint
+		issuance := legalIssuance(point)
+		if in.InvoiceIssuancePoint != nil {
+			issuance = *in.InvoiceIssuancePoint
+		}
 		requiresCustomer := true
 		if in.RequiresCustomer != nil {
 			requiresCustomer = *in.RequiresCustomer
@@ -158,7 +172,7 @@ func (s *Service) CreateOrderType(ctx context.Context, in OrderTypeInput) (Order
 		out, err = scanType(tx.QueryRow(ctx, `INSERT INTO order_types (id, tenant_id, key, name, stock_deduction_point,
 				invoice_issuance_point, requires_delivery, requires_customer, active, position)
 			VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10) RETURNING `+typeColumns,
-			uuid.Must(uuid.NewV7()), t.TenantID, *in.Key, strings.TrimSpace(*in.Name), point, legalIssuance(point),
+			uuid.Must(uuid.NewV7()), t.TenantID, *in.Key, strings.TrimSpace(*in.Name), point, issuance,
 			point != "handover", requiresCustomer, active, position))
 		if err != nil {
 			return typeConflict(err)

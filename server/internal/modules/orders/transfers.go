@@ -143,6 +143,15 @@ func checkTransferEligibility(ctx context.Context, tx pgx.Tx, o Order) error {
 				"Orders that have dispatched or invoiced quantities can't be transferred.")
 		}
 	}
+	var linked bool
+	if err := tx.QueryRow(ctx, `SELECT EXISTS(SELECT 1 FROM dispatch_lines WHERE order_id = $1)
+		OR EXISTS(SELECT 1 FROM invoice_orders WHERE order_id = $1 AND active)`, o.ID).Scan(&linked); err != nil {
+		return err
+	}
+	if linked {
+		return apperr.Conflict("TRANSFER_NOT_ELIGIBLE",
+			"Orders with dispatches or active invoices can't be transferred.")
+	}
 	return nil
 }
 

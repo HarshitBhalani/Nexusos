@@ -148,6 +148,14 @@ func (s *Service) Confirm(ctx context.Context, id uuid.UUID, in ConfirmInput) (O
 		if out, err = loadOrder(ctx, tx, id, false); err != nil {
 			return err
 		}
+		if ot.InvoiceIssuancePoint == "order_confirm" {
+			if err := s.invoiceOrderAtConfirm(ctx, tx, out, in.OverrideCreditLimit); err != nil {
+				return err
+			}
+			if out, err = loadOrder(ctx, tx, id, false); err != nil {
+				return err
+			}
+		}
 		after := map[string]any{"number": number, "grand_total": out.GrandTotal, "status": StatusConfirmed}
 		if in.OverrideCreditLimit {
 			after["credit_override"] = true

@@ -18,13 +18,15 @@ import (
 )
 
 type Handler struct {
-	svc     *Service
-	log     *slog.Logger
-	require func(key string) func(http.Handler) http.Handler
+	svc        *Service
+	log        *slog.Logger
+	require    func(key string) func(http.Handler) http.Handler
+	idempotent func(http.Handler) http.Handler
 }
 
-func NewHandler(svc *Service, log *slog.Logger, require func(key string) func(http.Handler) http.Handler) *Handler {
-	return &Handler{svc: svc, log: log, require: require}
+func NewHandler(svc *Service, log *slog.Logger, require func(key string) func(http.Handler) http.Handler,
+	idempotent func(http.Handler) http.Handler) *Handler {
+	return &Handler{svc: svc, log: log, require: require, idempotent: idempotent}
 }
 
 // Routes registers tenant-scoped routes; the caller applies Authenticate and
@@ -50,6 +52,7 @@ func (h *Handler) Routes(r chi.Router) {
 
 	h.quotationRoutes(r)
 	h.transferRoutes(r)
+	h.dispatchRoutes(r)
 }
 
 func (h *Handler) fail(w http.ResponseWriter, r *http.Request, err error) {
