@@ -108,6 +108,12 @@ const (
 	PaymentCancel    = "billing.payment.cancel"
 	PaymentReconcile = "billing.payment.reconcile"
 	RefundCreate     = "billing.refund.create"
+
+	// Phase 8A: financial years, accounting periods and FY closing.
+	FinanceView         = "finance.period.view"
+	FinancePeriodLock   = "finance.period.lock"
+	FinancePeriodReopen = "finance.period.reopen"
+	FinanceFYClose      = "finance.fy.close"
 )
 
 var catalogue = []Permission{
@@ -182,6 +188,10 @@ var catalogue = []Permission{
 	{Key: PaymentCancel, Module: "billing", Description: "Cancel customer payment receipts and reverse their allocations", BranchScoped: true, Sensitive: true},
 	{Key: PaymentReconcile, Module: "billing", Description: "Mark recorded payments as bank/settlement reconciled", BranchScoped: true, Sensitive: true},
 	{Key: RefundCreate, Module: "billing", Description: "Issue standalone customer refunds from unallocated receipts or advances", BranchScoped: true, Sensitive: true},
+	{Key: FinanceView, Module: "finance", Description: "View financial years, accounting periods and closing reports"},
+	{Key: FinancePeriodLock, Module: "finance", Description: "Create financial years and lock accounting periods", Sensitive: true},
+	{Key: FinancePeriodReopen, Module: "finance", Description: "Reopen locked accounting periods", Sensitive: true},
+	{Key: FinanceFYClose, Module: "finance", Description: "Close financial years and compute carry-forward reports", Sensitive: true},
 }
 
 var byKey = func() map[string]Permission {

@@ -21,6 +21,8 @@ const (
 	TypeOrdersReservationExpiry = "orders:reservation_expiry"
 	// TypeQuotationsExpiry marks sent/approved quotations past valid_until as expired.
 	TypeQuotationsExpiry = "quotations:expiry"
+	// TypeFinanceFYClose executes financial year closing and computes carry-forward summary.
+	TypeFinanceFYClose = "finance:fy_close"
 )
 
 // Queues (doc 02 §6).
