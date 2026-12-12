@@ -135,11 +135,16 @@ type cleanAllocation struct {
 	amount    decimal.Decimal
 }
 
-// RecordReceipt records a customer's payment, numbered from the receipt
-// series of the branch's business entity, credits their account and applies
-// it to the invoices given. Whatever isn't applied stays on account as an
-// advance (unallocated_amount).
-func (s *Service) RecordReceipt(ctx context.Context, in ReceiptInput) (Payment, error) {
+type cleanReceipt struct {
+	receivedOn *time.Time
+	amount     decimal.Decimal
+	allocated  decimal.Decimal
+	reference  string
+	notes      string
+	allocs     []cleanAllocation
+}
+
+func validateReceipt(in ReceiptInput) (cleanReceipt, error) {
 	f := httpx.FieldErrors{}
 	if in.CustomerID == uuid.Nil {
 		f.Add("customer_id", "Choose a customer.")
@@ -198,129 +203,163 @@ func (s *Service) RecordReceipt(ctx context.Context, in ReceiptInput) (Payment, 
 		allocs = append(allocs, cleanAllocation{invoiceID: a.InvoiceID, amount: amt})
 	}
 	if err := f.Err(); err != nil {
-		return Payment{}, err
+		return cleanReceipt{}, err
 	}
 	if allocated.GreaterThan(amount) {
-		return Payment{}, rowops.FieldErr("allocations", "You can't apply more than the amount received.")
+		return cleanReceipt{}, rowops.FieldErr("allocations", "You can't apply more than the amount received.")
+	}
+	return cleanReceipt{
+		receivedOn: receivedOn, amount: amount, allocated: allocated,
+		reference: reference, notes: notes, allocs: allocs,
+	}, nil
+}
+
+// RecordReceipt records a customer's payment, numbered from the receipt
+// series of the branch's business entity, credits their account and applies
+// it to the invoices given. Whatever isn't applied stays on account as an
+// advance (unallocated_amount).
+func (s *Service) RecordReceipt(ctx context.Context, in ReceiptInput) (Payment, error) {
+	cr, err := validateReceipt(in)
+	if err != nil {
+		return Payment{}, err
 	}
 	if !allowedIn(ctx, permissions.PaymentRecord, in.BranchID) {
 		return Payment{}, errBranchDenied()
 	}
-
 	var out Payment
 	err = s.tx.WithTenantTx(ctx, func(tx pgx.Tx) error {
-		t := rowops.Tenancy(ctx)
-		branch, err := loadBranch(ctx, tx, in.BranchID, "branch_id")
-		if err != nil {
-			return err
-		}
-		if !branch.Active {
-			return rowops.FieldErr("branch_id", "This branch is inactive or archived.")
-		}
-		date := branch.Today
-		if receivedOn != nil {
-			if receivedOn.After(branch.Today) {
-				return rowops.FieldErr("received_on", "The date can't be in the future.")
-			}
-			date = *receivedOn
-		}
-		if _, err := receivables.Lock(ctx, tx, in.CustomerID, "customer_id"); err != nil {
-			return err
-		}
-		if _, err := loadModes(ctx, tx, []cleanPayment{{modeID: in.PaymentModeID}}); err != nil {
-			var ae *apperr.Error
-			if errors.As(err, &ae) {
-				return rowops.FieldErr("payment_mode_id", "Choose an active payment mode.")
-			}
-			return err
-		}
-
-		// Invoices are locked in id order so concurrent receipts can't deadlock.
-		sorted := slices.Clone(allocs)
-		slices.SortFunc(sorted, func(a, b cleanAllocation) int { return strings.Compare(a.invoiceID.String(), b.invoiceID.String()) })
-		bad := httpx.FieldErrors{}
-		index := func(id uuid.UUID) int {
-			return slices.IndexFunc(allocs, func(a cleanAllocation) bool { return a.invoiceID == id })
-		}
-		type invRow struct {
-			customer *uuid.UUID
-			entity   uuid.UUID
-			status   string
-			total    decimal.Decimal
-			paid     decimal.Decimal
-			credited decimal.Decimal
-		}
-		invs := map[uuid.UUID]invRow{}
-		for _, a := range sorted {
-			var (
-				r           invRow
-				total, paid string
-				credited    string
-			)
-			err := tx.QueryRow(ctx, `SELECT customer_id, business_entity_id, status, grand_total::text, amount_paid::text,
-					amount_credited::text
-				FROM invoices WHERE id = $1 FOR UPDATE`, a.invoiceID).Scan(&r.customer, &r.entity, &r.status, &total, &paid, &credited)
-			field := fmt.Sprintf("allocations[%d].invoice_id", index(a.invoiceID))
-			if errors.Is(err, pgx.ErrNoRows) {
-				bad.Add(field, "Invoice not found.")
-				continue
-			}
-			if err != nil {
-				return err
-			}
-			r.total, r.paid, r.credited = decimal.RequireFromString(total), decimal.RequireFromString(paid), decimal.RequireFromString(credited)
-			due := r.total.Sub(r.paid).Sub(r.credited)
-			switch {
-			case r.customer == nil || *r.customer != in.CustomerID:
-				bad.Add(field, "This invoice belongs to another customer.")
-			case r.status != "finalised":
-				bad.Add(field, "Only finalised invoices can be paid.")
-			case r.entity != branch.EntityID:
-				bad.Add(field, "This invoice was issued by another business entity; record the payment at one of its branches.")
-			case a.amount.GreaterThan(due):
-				bad.Add(fmt.Sprintf("allocations[%d].amount", index(a.invoiceID)),
-					fmt.Sprintf("Only %s is due on this invoice.", money.Format(due)))
-			}
-			invs[a.invoiceID] = r
-		}
-		if err := bad.Err(); err != nil {
-			return err
-		}
-
-		number, err := numbering.Next(ctx, tx, t.TenantID, branch.EntityID, numbering.PaymentReceipt, date)
-		if err != nil {
-			return err
-		}
-		id := uuid.Must(uuid.NewV7())
-		if _, err := tx.Exec(ctx, `INSERT INTO payments (id, tenant_id, source, number, business_entity_id, branch_id,
-				customer_id, payment_mode_id, amount, received_on, reference, notes, unallocated_amount, created_by)
-			VALUES ($1, $2, 'receipt', $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13)`,
-			id, t.TenantID, number, branch.EntityID, in.BranchID, in.CustomerID, in.PaymentModeID, amount, date,
-			reference, notes, amount.Sub(allocated), t.UserID); err != nil {
-			return err
-		}
-		for _, a := range allocs {
-			if _, err := tx.Exec(ctx, `INSERT INTO payment_allocations (id, tenant_id, payment_id, invoice_id, amount, created_by)
-				VALUES ($1, $2, $3, $4, $5, $6)`, uuid.Must(uuid.NewV7()), t.TenantID, id, a.invoiceID, a.amount, t.UserID); err != nil {
-				return err
-			}
-			r := invs[a.invoiceID]
-			paid := r.paid.Add(a.amount)
-			if _, err := tx.Exec(ctx, `UPDATE invoices SET amount_paid = $2, payment_status = $3, version = version + 1
-				WHERE id = $1`, a.invoiceID, paid, paymentStatus(r.total, paid.Add(r.credited))); err != nil {
-				return err
-			}
-		}
-		if err := receivables.Post(ctx, tx, []receivables.Entry{{CustomerID: in.CustomerID, BranchID: in.BranchID,
-			Date: date, DocType: receivables.DocPayment, DocID: id, DocNumber: number, Debit: decimal.Zero, Credit: amount}}); err != nil {
-			return err
-		}
-		if out, err = loadPayment(ctx, tx, id); err != nil {
-			return err
-		}
-		return rowops.Record(ctx, tx, "payment.recorded", "payment", id, nil, out)
+		var err error
+		out, err = s.recordReceiptTx(ctx, tx, in, cr)
+		return err
 	})
 	return out, err
+}
+
+// RecordDeliveryCODTx records a COD payment collected by a driver on a delivery
+// stop inside the caller's transaction.
+func (s *Service) RecordDeliveryCODTx(ctx context.Context, tx pgx.Tx, in ReceiptInput) (Payment, error) {
+	cr, err := validateReceipt(in)
+	if err != nil {
+		return Payment{}, err
+	}
+	return s.recordReceiptTx(ctx, tx, in, cr)
+}
+
+func (s *Service) recordReceiptTx(ctx context.Context, tx pgx.Tx, in ReceiptInput, cr cleanReceipt) (Payment, error) {
+	t := rowops.Tenancy(ctx)
+	branch, err := loadBranch(ctx, tx, in.BranchID, "branch_id")
+	if err != nil {
+		return Payment{}, err
+	}
+	if !branch.Active {
+		return Payment{}, rowops.FieldErr("branch_id", "This branch is inactive or archived.")
+	}
+	date := branch.Today
+	if cr.receivedOn != nil {
+		if cr.receivedOn.After(branch.Today) {
+			return Payment{}, rowops.FieldErr("received_on", "The date can't be in the future.")
+		}
+		date = *cr.receivedOn
+	}
+	if _, err := receivables.Lock(ctx, tx, in.CustomerID, "customer_id"); err != nil {
+		return Payment{}, err
+	}
+	if _, err := loadModes(ctx, tx, []cleanPayment{{modeID: in.PaymentModeID}}); err != nil {
+		var ae *apperr.Error
+		if errors.As(err, &ae) {
+			return Payment{}, rowops.FieldErr("payment_mode_id", "Choose an active payment mode.")
+		}
+		return Payment{}, err
+	}
+
+	// Invoices are locked in id order so concurrent receipts can't deadlock.
+	sorted := slices.Clone(cr.allocs)
+	slices.SortFunc(sorted, func(a, b cleanAllocation) int { return strings.Compare(a.invoiceID.String(), b.invoiceID.String()) })
+	bad := httpx.FieldErrors{}
+	index := func(id uuid.UUID) int {
+		return slices.IndexFunc(cr.allocs, func(a cleanAllocation) bool { return a.invoiceID == id })
+	}
+	type invRow struct {
+		customer *uuid.UUID
+		entity   uuid.UUID
+		status   string
+		total    decimal.Decimal
+		paid     decimal.Decimal
+		credited decimal.Decimal
+	}
+	invs := map[uuid.UUID]invRow{}
+	for _, a := range sorted {
+		var (
+			r           invRow
+			total, paid string
+			credited    string
+		)
+		err := tx.QueryRow(ctx, `SELECT customer_id, business_entity_id, status, grand_total::text, amount_paid::text,
+				amount_credited::text
+			FROM invoices WHERE id = $1 FOR UPDATE`, a.invoiceID).Scan(&r.customer, &r.entity, &r.status, &total, &paid, &credited)
+		field := fmt.Sprintf("allocations[%d].invoice_id", index(a.invoiceID))
+		if errors.Is(err, pgx.ErrNoRows) {
+			bad.Add(field, "Invoice not found.")
+			continue
+		}
+		if err != nil {
+			return Payment{}, err
+		}
+		r.total, r.paid, r.credited = decimal.RequireFromString(total), decimal.RequireFromString(paid), decimal.RequireFromString(credited)
+		due := r.total.Sub(r.paid).Sub(r.credited)
+		switch {
+		case r.customer == nil || *r.customer != in.CustomerID:
+			bad.Add(field, "This invoice belongs to another customer.")
+		case r.status != "finalised":
+			bad.Add(field, "Only finalised invoices can be paid.")
+		case r.entity != branch.EntityID:
+			bad.Add(field, "This invoice was issued by another business entity; record the payment at one of its branches.")
+		case a.amount.GreaterThan(due):
+			bad.Add(fmt.Sprintf("allocations[%d].amount", index(a.invoiceID)),
+				fmt.Sprintf("Only %s is due on this invoice.", money.Format(due)))
+		}
+		invs[a.invoiceID] = r
+	}
+	if err := bad.Err(); err != nil {
+		return Payment{}, err
+	}
+
+	number, err := numbering.Next(ctx, tx, t.TenantID, branch.EntityID, numbering.PaymentReceipt, date)
+	if err != nil {
+		return Payment{}, err
+	}
+	id := uuid.Must(uuid.NewV7())
+	if _, err := tx.Exec(ctx, `INSERT INTO payments (id, tenant_id, source, number, business_entity_id, branch_id,
+			customer_id, payment_mode_id, amount, received_on, reference, notes, unallocated_amount, created_by)
+		VALUES ($1, $2, 'receipt', $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13)`,
+		id, t.TenantID, number, branch.EntityID, in.BranchID, in.CustomerID, in.PaymentModeID, cr.amount, date,
+		cr.reference, cr.notes, cr.amount.Sub(cr.allocated), t.UserID); err != nil {
+		return Payment{}, err
+	}
+	for _, a := range cr.allocs {
+		if _, err := tx.Exec(ctx, `INSERT INTO payment_allocations (id, tenant_id, payment_id, invoice_id, amount, created_by)
+			VALUES ($1, $2, $3, $4, $5, $6)`, uuid.Must(uuid.NewV7()), t.TenantID, id, a.invoiceID, a.amount, t.UserID); err != nil {
+			return Payment{}, err
+		}
+		r := invs[a.invoiceID]
+		paid := r.paid.Add(a.amount)
+		if _, err := tx.Exec(ctx, `UPDATE invoices SET amount_paid = $2, payment_status = $3, version = version + 1
+			WHERE id = $1`, a.invoiceID, paid, paymentStatus(r.total, paid.Add(r.credited))); err != nil {
+			return Payment{}, err
+		}
+	}
+	if err := receivables.Post(ctx, tx, []receivables.Entry{{CustomerID: in.CustomerID, BranchID: in.BranchID,
+		Date: date, DocType: receivables.DocPayment, DocID: id, DocNumber: number, Debit: decimal.Zero, Credit: cr.amount}}); err != nil {
+		return Payment{}, err
+	}
+	out, err := loadPayment(ctx, tx, id)
+	if err != nil {
+		return Payment{}, err
+	}
+	if err := rowops.Record(ctx, tx, "payment.recorded", "payment", id, nil, out); err != nil {
+		return Payment{}, err
+	}
+	return out, nil
 }
 
 // PaymentOf returns one payment with its allocations.

@@ -60,6 +60,8 @@ func (h *Handler) uploadURL(w http.ResponseWriter, r *http.Request) {
 	switch in.Kind {
 	case KindProductImage:
 		allowed = a.Perms.Has(permissions.ProductManage)
+	case KindDeliveryProof, KindDeliverySignature:
+		allowed = a.Perms.Has(permissions.DeliveryExecute) || a.Perms.Has(permissions.DeliveryManage)
 	case KindImport:
 		for _, p := range importPerms {
 			allowed = allowed || a.Perms.Has(p)
@@ -100,9 +102,17 @@ func (h *Handler) downloadURL(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	link, f, err := h.svc.DownloadURL(r.Context(), id)
-	if err == nil && f.Kind == KindProductImage {
-		if a, _ := access.From(r.Context()); !a.Perms.Has(permissions.ProductView) {
-			err = forbidden()
+	if err == nil {
+		a, _ := access.From(r.Context())
+		switch f.Kind {
+		case KindProductImage:
+			if !a.Perms.Has(permissions.ProductView) {
+				err = forbidden()
+			}
+		case KindDeliveryProof, KindDeliverySignature:
+			if !a.Perms.Has(permissions.OrderView) && !a.Perms.Has(permissions.DeliveryExecute) && !a.Perms.Has(permissions.DeliveryManage) {
+				err = forbidden()
+			}
 		}
 	}
 	if err != nil {

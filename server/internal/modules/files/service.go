@@ -34,9 +34,11 @@ import (
 )
 
 const (
-	KindProductImage = "product_image"
-	KindImport       = "import"
-	KindExport       = "export"
+	KindProductImage      = "product_image"
+	KindImport            = "import"
+	KindExport            = "export"
+	KindDeliveryProof     = "delivery_proof"
+	KindDeliverySignature = "delivery_signature"
 
 	TypeCSV  = "text/csv"
 	TypeXLSX = "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
@@ -56,7 +58,9 @@ var policies = map[string]struct {
 	maxBytes int64
 	types    []string
 }{
-	KindProductImage: {5 << 20, []string{TypeJPEG, TypePNG}},
+	KindProductImage:      {5 << 20, []string{TypeJPEG, TypePNG}},
+	KindDeliveryProof:     {5 << 20, []string{TypeJPEG, TypePNG}},
+	KindDeliverySignature: {5 << 20, []string{TypeJPEG, TypePNG}},
 	KindImport: {10 << 20, []string{TypeCSV, TypeXLSX, "application/vnd.ms-excel", "text/plain",
 		"application/octet-stream"}},
 }
@@ -261,7 +265,7 @@ func (s *Service) Confirm(ctx context.Context, id uuid.UUID) (File, error) {
 		var w, h *int
 		ct := f.ContentType
 		switch f.Kind {
-		case KindProductImage:
+		case KindProductImage, KindDeliveryProof, KindDeliverySignature:
 			img, newCT, err := reencode(data)
 			if err != nil {
 				return err
@@ -344,7 +348,7 @@ type Link struct {
 // must have checked permission.
 func (s *Service) SignedURL(f File) Link {
 	tok, exp := s.signer.Sign(storage.Grant{Op: "get", Key: f.StorageKey, ContentType: f.ContentType,
-		Filename: f.Filename, Inline: f.Kind == KindProductImage}, linkTTL)
+		Filename: f.Filename, Inline: f.Kind == KindProductImage || f.Kind == KindDeliveryProof || f.Kind == KindDeliverySignature}, linkTTL)
 	return Link{URL: ContentPath + tok, ExpiresAt: exp}
 }
 
@@ -362,7 +366,8 @@ func (s *Service) DownloadURL(ctx context.Context, id uuid.UUID) (Link, File, er
 		return Link{}, File{}, err
 	}
 	tc, _ := tenancy.From(ctx)
-	if f.Kind != KindProductImage && (f.CreatedBy == nil || *f.CreatedBy != tc.UserID) {
+	shared := f.Kind == KindProductImage || f.Kind == KindDeliveryProof || f.Kind == KindDeliverySignature
+	if !shared && (f.CreatedBy == nil || *f.CreatedBy != tc.UserID) {
 		return Link{}, File{}, apperr.NotFound("File not found.")
 	}
 	if f.Status != "ready" {

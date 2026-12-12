@@ -29,6 +29,7 @@ const (
 	Quotation      = "quotation"
 	StockDocument  = "stock_document"
 	Dispatch       = "dispatch"
+	DeliveryRun    = "delivery_run"
 )
 
 // defaultPrefix keeps numbers short: GST invoice numbers may have at most 16
@@ -42,6 +43,7 @@ var defaultPrefix = map[string]string{
 	Quotation:      "QT",
 	StockDocument:  "ST",
 	Dispatch:       "DSP",
+	DeliveryRun:    "RUN",
 }
 
 // FinancialYear is the year a date falls in, given the month the year starts.

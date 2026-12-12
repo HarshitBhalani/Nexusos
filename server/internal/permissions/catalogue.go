@@ -93,6 +93,11 @@ const (
 	OrderDispatch        = "orders.dispatch.manage"
 	OrderSupplyUncertain = "orders.supply_status.set_uncertain"
 	InvoiceCreateEarly   = "billing.invoice.create_early"
+
+	// Phase 6E: drivers, delivery runs, stops, proof and COD.
+	DriverManage    = "orders.driver.manage"
+	DeliveryManage  = "orders.delivery.manage"
+	DeliveryExecute = "orders.delivery.execute"
 )
 
 var catalogue = []Permission{
@@ -157,6 +162,10 @@ var catalogue = []Permission{
 	{Key: OrderDispatch, Module: "orders", Description: "Dispatch and deliver bulk orders and mark handover", BranchScoped: true},
 	{Key: OrderSupplyUncertain, Module: "orders", Description: "Mark an order's supply status as uncertain", BranchScoped: true, Sensitive: true},
 	{Key: InvoiceCreateEarly, Module: "billing", Description: "Issue a bulk invoice earlier than the order type's legal issuance point", BranchScoped: true, Sensitive: true},
+
+	{Key: DriverManage, Module: "orders", Description: "Create and edit delivery drivers", BranchScoped: true},
+	{Key: DeliveryManage, Module: "orders", Description: "Create delivery runs, assign stops and view daily sheets", BranchScoped: true},
+	{Key: DeliveryExecute, Module: "orders", Description: "View own assigned deliveries, mark out/delivered/failed, upload proof and collect COD", BranchScoped: true},
 }
 
 var byKey = func() map[string]Permission {
