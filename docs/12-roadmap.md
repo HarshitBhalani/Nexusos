@@ -272,7 +272,10 @@ Exit: documents 00–14 approved; open decisions closed.
 - **Phase 8 complete (8A–8C).** Next: **Phase 9 — Real-time, Search, Printing**.
 
 ## Phase 9 — Real-time, Search, Printing
-- Notifications: records, preferences, SSE (heartbeat, Last-Event-ID replay, Redis fan-out, dedupe), FCM devices + background/foreground handling + click routing, notification centre.
+- **Done (9A — Real-time notifications, preferences, FCM devices, outbox relay & SSE):**
+  - **Schema (`000024_notifications`):** Added `notifications` (`seq BIGSERIAL` + `UNIQUE(tenant_id, user_id, dedupe_key)`), `notification_preferences`, and `notification_devices` with strict tenant RLS/FORCE RLS and `nexus_app` grants.
+  - **Events & Worker (`platform/events`, `modules/notifications`):** Redis Pub/Sub `RedisBus` + Asynq `events:outbox_dispatch` job translating `outbox_events` (`order_transfer.*`, `finance.fy_closed`, etc.) into deduped user notifications, live SSE pushes, and FCM HTTP v1 notifications (automatically revoking unregistered/invalid tokens).
+  - **API & Tests:** Added `/notifications*` REST APIs + `/events/stream` SSE handler (`httpserver.StreamModule`, outside request deadlines, `Last-Event-ID` replay + heartbeats). Verified via `notifications_test.go` (`TestNotificationsLifecyclePreferencesAndCursor`, `TestOutboxDispatchSSEStreamReplayAndMultiInstanceFanOut`, `TestFCMDevicesAndInvalidTokenCleanup`). Next: **9B — Global Search Backend (`GET /search` & recent searches)**.
 - Global search (Ctrl/Cmd+K) with recent searches.
 - Print templates: designer settings, versions, duplicate, default, preview, server PDF (headless Chromium via a worker job).
 - **Exit:** SSE replay test after forced disconnect; multi-instance fan-out test; FCM invalid token cleanup test.

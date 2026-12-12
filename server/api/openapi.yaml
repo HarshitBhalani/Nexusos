@@ -75,6 +75,8 @@ tags:
     description: Financial years, accounting periods, period locks and FY closing
   - name: reports
     description: Operational, GST, receivables and inventory reporting plus async CSV/XLSX exports
+  - name: notifications
+    description: In-app notifications, preferences, FCM device tokens, outbox relay and SSE event streams
   - name: tax
     description: GST rule sets and tax evaluation (R6–R8)
   - name: files
@@ -5124,6 +5126,148 @@ paths:
         '403': { $ref: '#/components/responses/Error' }
         '404': { $ref: '#/components/responses/Error' }
         '422': { $ref: '#/components/responses/Error' }
+  /api/v1/notifications:
+    get:
+      tags: [notifications]
+      operationId: listNotifications
+      summary: List user notifications (cursor-paginated)
+      parameters:
+        - { name: cursor, in: query, schema: { type: integer, format: int64 } }
+        - { name: limit, in: query, schema: { type: integer, minimum: 1, maximum: 100 } }
+        - { name: unread_only, in: query, schema: { type: boolean } }
+        - { name: archived, in: query, schema: { type: boolean } }
+      responses:
+        '200':
+          description: Notification page
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/NotificationListEnvelope' }
+  /api/v1/notifications/unread-count:
+    get:
+      tags: [notifications]
+      operationId: notificationUnreadCount
+      summary: Count unread active notifications
+      responses:
+        '200':
+          description: Unread count
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/UnreadCountEnvelope' }
+  /api/v1/notifications/read-all:
+    post:
+      tags: [notifications]
+      operationId: markAllNotificationsRead
+      summary: Mark all unread notifications read
+      responses:
+        '200':
+          description: Updated count
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ReadAllEnvelope' }
+  /api/v1/notifications/{id}/read:
+    parameters:
+      - { name: id, in: path, required: true, schema: { type: string, format: uuid } }
+    post:
+      tags: [notifications]
+      operationId: markNotificationRead
+      summary: Mark a notification read
+      responses:
+        '200':
+          description: Updated notification
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/NotificationEnvelope' }
+        '404': { $ref: '#/components/responses/Error' }
+  /api/v1/notifications/{id}/archive:
+    parameters:
+      - { name: id, in: path, required: true, schema: { type: string, format: uuid } }
+    post:
+      tags: [notifications]
+      operationId: archiveNotification
+      summary: Archive a notification
+      responses:
+        '200':
+          description: Archived notification
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/NotificationEnvelope' }
+        '404': { $ref: '#/components/responses/Error' }
+  /api/v1/notifications/preferences:
+    get:
+      tags: [notifications]
+      operationId: listNotificationPreferences
+      summary: List per-event notification preferences
+      responses:
+        '200':
+          description: Notification preferences
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/NotificationPreferenceListEnvelope' }
+    put:
+      tags: [notifications]
+      operationId: updateNotificationPreferences
+      summary: Update per-event notification preferences
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [preferences]
+              properties:
+                preferences:
+                  type: array
+                  items: { $ref: '#/components/schemas/NotificationPreferenceInput' }
+      responses:
+        '200':
+          description: Updated notification preferences
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/NotificationPreferenceListEnvelope' }
+        '422': { $ref: '#/components/responses/Error' }
+  /api/v1/notifications/devices:
+    post:
+      tags: [notifications]
+      operationId: registerNotificationDevice
+      summary: Register or refresh an FCM push token
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/RegisterDeviceInput' }
+      responses:
+        '201':
+          description: Registered push device
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/NotificationDeviceEnvelope' }
+        '422': { $ref: '#/components/responses/Error' }
+  /api/v1/notifications/devices/{token}:
+    parameters:
+      - { name: token, in: path, required: true, schema: { type: string } }
+    delete:
+      tags: [notifications]
+      operationId: revokeNotificationDevice
+      summary: Revoke a registered push device token
+      responses:
+        '204': { description: Deleted }
+        '404': { $ref: '#/components/responses/Error' }
+  /api/v1/events/stream:
+    get:
+      tags: [notifications]
+      operationId: streamEvents
+      summary: Subscribe to real-time notification SSE stream
+      description: Supports `Last-Event-ID` header or `last_event_id` query parameter for missed-event replay followed by Redis Pub/Sub live fan-out and periodic heartbeats.
+      parameters:
+        - { name: Last-Event-ID, in: header, schema: { type: string } }
+        - { name: last_event_id, in: query, schema: { type: string } }
+      responses:
+        '200':
+          description: Server-Sent Events stream (`text/event-stream`)
+          content:
+            text/event-stream:
+              schema: { type: string }
+        '422': { $ref: '#/components/responses/Error' }
 
   /api/v1/price-groups:
     get:
@@ -9347,3 +9491,104 @@ components:
       properties:
         success: { type: boolean, const: true }
         data: { $ref: '#/components/schemas/Role' }
+    Notification:
+      type: object
+      required: [id, seq, type, severity, title, body, read_at, archived_at, created_at]
+      properties:
+        id: { type: string, format: uuid }
+        seq: { type: integer, format: int64 }
+        type: { type: string }
+        severity: { type: string, enum: [info, success, warning, error] }
+        title: { type: string }
+        body: { type: string }
+        entity_type: { type: string }
+        entity_id: { type: [string, 'null'], format: uuid }
+        link: { type: string }
+        read_at: { type: [string, 'null'], format: date-time }
+        archived_at: { type: [string, 'null'], format: date-time }
+        created_at: { type: string, format: date-time }
+    NotificationCursorMeta:
+      type: object
+      required: [next_cursor, has_more, unread_count]
+      properties:
+        next_cursor: { type: [string, 'null'] }
+        has_more: { type: boolean }
+        unread_count: { type: integer }
+    NotificationEnvelope:
+      type: object
+      required: [success, data]
+      properties:
+        success: { type: boolean, const: true }
+        data: { $ref: '#/components/schemas/Notification' }
+    NotificationListEnvelope:
+      type: object
+      required: [success, data, meta]
+      properties:
+        success: { type: boolean, const: true }
+        data: { type: array, items: { $ref: '#/components/schemas/Notification' } }
+        meta: { $ref: '#/components/schemas/NotificationCursorMeta' }
+    UnreadCountEnvelope:
+      type: object
+      required: [success, data]
+      properties:
+        success: { type: boolean, const: true }
+        data:
+          type: object
+          required: [count]
+          properties: { count: { type: integer } }
+    ReadAllEnvelope:
+      type: object
+      required: [success, data]
+      properties:
+        success: { type: boolean, const: true }
+        data:
+          type: object
+          required: [updated]
+          properties: { updated: { type: integer } }
+    NotificationPreference:
+      type: object
+      required: [event_type, label, description, in_app, push, email]
+      properties:
+        event_type: { type: string }
+        label: { type: string }
+        description: { type: string }
+        in_app: { type: boolean }
+        push: { type: boolean }
+        email: { type: boolean }
+    NotificationPreferenceInput:
+      type: object
+      required: [event_type, in_app, push, email]
+      properties:
+        event_type: { type: string }
+        in_app: { type: boolean }
+        push: { type: boolean }
+        email: { type: boolean }
+    NotificationPreferenceListEnvelope:
+      type: object
+      required: [success, data]
+      properties:
+        success: { type: boolean, const: true }
+        data: { type: array, items: { $ref: '#/components/schemas/NotificationPreference' } }
+    RegisterDeviceInput:
+      type: object
+      required: [fcm_token, platform]
+      properties:
+        fcm_token: { type: string, minLength: 10, maxLength: 512 }
+        platform: { type: string, enum: [web, android, ios] }
+        device_name: { type: string, maxLength: 120 }
+    NotificationDevice:
+      type: object
+      required: [id, platform, device_name, last_seen_at, revoked_at, created_at]
+      properties:
+        id: { type: string, format: uuid }
+        platform: { type: string, enum: [web, android, ios] }
+        device_name: { type: string }
+        last_seen_at: { type: string, format: date-time }
+        revoked_at: { type: [string, 'null'], format: date-time }
+        created_at: { type: string, format: date-time }
+    NotificationDeviceEnvelope:
+      type: object
+      required: [success, data]
+      properties:
+        success: { type: boolean, const: true }
+        data: { $ref: '#/components/schemas/NotificationDevice' }

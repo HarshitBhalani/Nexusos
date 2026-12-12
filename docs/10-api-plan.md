@@ -89,6 +89,8 @@ State changes are explicit action endpoints, not generic PATCH of `status`:
 **Notifications & realtime**
 `GET /notifications` (cursor) · `GET /notifications/unread-count` · `POST /notifications/{id}/read|archive` · `POST /notifications/read-all` · `GET|PUT /notifications/preferences` · `POST /notifications/devices` · `DELETE /notifications/devices/{token}` · `GET /events/stream` (SSE)
 
+**As built (9A):** All endpoints above implemented under user self-service inside active tenant scope; `GET /events/stream` runs via `httpserver.StreamModule` (no per-request timeout deadline) with `Last-Event-ID` / `last_event_id` replay, Redis Pub/Sub live fan-out across API replicas, heartbeats, outbox dispatcher job (`events:outbox_dispatch`), and FCM HTTP v1 push sender with automatic invalid-token revocation.
+
 **Search**
 `GET /search?q=&types=` · `GET /search/recent` · `POST /search/recent` · `DELETE /search/recent/{id}` · `DELETE /search/recent`
 
