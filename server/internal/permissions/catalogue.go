@@ -103,6 +103,11 @@ const (
 	InvoiceManage = "billing.invoice.manage"
 	InvoiceCancel = "billing.invoice.cancel"
 	InvoiceReview = "billing.invoice.review"
+
+	// Phase 7B: payment allocation, cancellation, reconciliation and standalone refunds.
+	PaymentCancel    = "billing.payment.cancel"
+	PaymentReconcile = "billing.payment.reconcile"
+	RefundCreate     = "billing.refund.create"
 )
 
 var catalogue = []Permission{
@@ -174,6 +179,9 @@ var catalogue = []Permission{
 	{Key: InvoiceManage, Module: "billing", Description: "Create, edit, finalise and discard draft bulk invoices", BranchScoped: true},
 	{Key: InvoiceCancel, Module: "billing", Description: "Request or approve cancellation of finalised invoices", BranchScoped: true, Sensitive: true},
 	{Key: InvoiceReview, Module: "billing", Description: "Verify supply facts during invoice cancellation review", BranchScoped: true, Sensitive: true},
+	{Key: PaymentCancel, Module: "billing", Description: "Cancel customer payment receipts and reverse their allocations", BranchScoped: true, Sensitive: true},
+	{Key: PaymentReconcile, Module: "billing", Description: "Mark recorded payments as bank/settlement reconciled", BranchScoped: true, Sensitive: true},
+	{Key: RefundCreate, Module: "billing", Description: "Issue standalone customer refunds from unallocated receipts or advances", BranchScoped: true, Sensitive: true},
 }
 
 var byKey = func() map[string]Permission {
