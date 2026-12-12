@@ -2843,6 +2843,7 @@ paths:
         - { name: customer_id, in: query, schema: { type: string, format: uuid } }
         - { name: payment_mode_id, in: query, schema: { type: string, format: uuid } }
         - { name: source, in: query, description: 'Comma-separated: `pos_sale`, `receipt`.', schema: { type: string } }
+        - { name: status, in: query, description: 'Comma-separated: `recorded`, `reconciled`, `cancelled`.', schema: { type: string } }
         - { name: unallocated, in: query, description: Only payments with an amount still on account., schema: { type: boolean, default: false } }
         - { name: from, in: query, schema: { type: string, format: date } }
         - { name: to, in: query, schema: { type: string, format: date } }
@@ -2898,6 +2899,144 @@ paths:
             application/json:
               schema: { $ref: '#/components/schemas/PaymentEnvelope' }
         '404': { $ref: '#/components/responses/Error' }
+  /api/v1/payments/{id}/allocate:
+    parameters:
+      - $ref: '#/components/parameters/Id'
+    post:
+      tags: [billing]
+      operationId: allocatePayment
+      summary: Allocate unallocated receipt funds to invoices
+      description: |
+        Requires `billing.payment.record` in the payment's branch. Applies up to `unallocated_amount`
+        to finalised invoices of the same customer and business entity. Audited.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/AllocatePaymentInput' }
+      responses:
+        '200':
+          description: Updated payment with allocations
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/PaymentEnvelope' }
+        '403': { $ref: '#/components/responses/Error' }
+        '404': { $ref: '#/components/responses/Error' }
+        '409': { $ref: '#/components/responses/Error' }
+        '422': { $ref: '#/components/responses/Error' }
+  /api/v1/payments/{id}/cancel:
+    parameters:
+      - $ref: '#/components/parameters/Id'
+    post:
+      tags: [billing]
+      operationId: cancelPayment
+      summary: Cancel an unreconciled receipt and reverse its allocations
+      description: |
+        Requires `billing.payment.cancel`. Rejects reconciled payments (`PAYMENT_RECONCILED`), retail POS
+        payments, and payments with issued refunds (`PAYMENT_HAS_REFUNDS`). Deactivates invoice allocations
+        and posts an AR `payment_reversal` debit. Audited.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/CancelPaymentInput' }
+      responses:
+        '200':
+          description: Cancelled payment
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/PaymentEnvelope' }
+        '403': { $ref: '#/components/responses/Error' }
+        '404': { $ref: '#/components/responses/Error' }
+        '409': { $ref: '#/components/responses/Error' }
+        '422': { $ref: '#/components/responses/Error' }
+  /api/v1/payments/reconcile:
+    post:
+      tags: [billing]
+      operationId: reconcilePayments
+      summary: Mark recorded payments as bank/statement reconciled
+      description: Requires `billing.payment.reconcile` in each payment's branch. Audited.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/ReconcilePaymentsInput' }
+      responses:
+        '200':
+          description: Reconciled payments
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ReconcileResultEnvelope' }
+        '403': { $ref: '#/components/responses/Error' }
+        '404': { $ref: '#/components/responses/Error' }
+        '409': { $ref: '#/components/responses/Error' }
+        '422': { $ref: '#/components/responses/Error' }
+  /api/v1/refunds:
+    get:
+      tags: [billing]
+      operationId: listRefunds
+      summary: List customer refunds in the caller's branches
+      description: Requires `billing.payment.view`.
+      parameters:
+        - { name: branch_id, in: query, schema: { type: string, format: uuid } }
+        - { name: customer_id, in: query, schema: { type: string, format: uuid } }
+        - { name: payment_id, in: query, schema: { type: string, format: uuid } }
+        - { name: payment_mode_id, in: query, schema: { type: string, format: uuid } }
+        - { name: standalone, in: query, description: Filter standalone refunds (true) vs credit-note refunds (false)., schema: { type: boolean } }
+        - { name: from, in: query, schema: { type: string, format: date } }
+        - { name: to, in: query, schema: { type: string, format: date } }
+        - $ref: '#/components/parameters/Page'
+        - $ref: '#/components/parameters/PageSize'
+        - { name: sort, in: query, description: 'Allowed: `refund_date`, `amount`, `created_at`. Default `-created_at`.', schema: { type: string } }
+        - $ref: '#/components/parameters/Q'
+      responses:
+        '200':
+          description: A page of refunds
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/CustomerRefundPageEnvelope' }
+        '403': { $ref: '#/components/responses/Error' }
+        '422': { $ref: '#/components/responses/Error' }
+    post:
+      tags: [billing]
+      operationId: issueRefund
+      summary: Issue a standalone customer refund from an unallocated receipt or advance credit
+      description: |
+        Requires `billing.refund.create` in `branch_id`. When `payment_id` is supplied, deducts from its
+        `unallocated_amount` (`REFUND_EXCEEDS_UNALLOCATED`); otherwise checks customer advance credit balance
+        (`REFUND_EXCEEDS_CREDIT`). Posts an AR `refund` debit. Idempotent. Audited.
+      parameters:
+        - $ref: '#/components/parameters/IdempotencyKey'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/StandaloneRefundInput' }
+      responses:
+        '201':
+          description: Issued refund
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/CustomerRefundEnvelope' }
+        '403': { $ref: '#/components/responses/Error' }
+        '409': { $ref: '#/components/responses/Error' }
+        '422': { $ref: '#/components/responses/Error' }
+  /api/v1/refunds/{id}:
+    parameters:
+      - $ref: '#/components/parameters/Id'
+    get:
+      tags: [billing]
+      operationId: getRefund
+      summary: Get a single refund
+      description: Requires `billing.payment.view`.
+      responses:
+        '200':
+          description: The refund
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/CustomerRefundEnvelope' }
+        '403': { $ref: '#/components/responses/Error' }
+        '404': { $ref: '#/components/responses/Error' }
   /api/v1/customers/{id}/account:
     parameters:
       - $ref: '#/components/parameters/Id'
@@ -2933,6 +3072,47 @@ paths:
             application/json:
               schema: { $ref: '#/components/schemas/CustomerStatementEnvelope' }
         '404': { $ref: '#/components/responses/Error' }
+        '422': { $ref: '#/components/responses/Error' }
+  /api/v1/customers/{id}/ageing:
+    parameters:
+      - $ref: '#/components/parameters/Id'
+    get:
+      tags: [receivables]
+      operationId: getCustomerAgeing
+      summary: One customer's AR ageing buckets and open invoices
+      description: Requires `receivables.ledger.view`.
+      parameters:
+        - { name: branch_id, in: query, schema: { type: string, format: uuid } }
+        - { name: as_of, in: query, schema: { type: string, format: date } }
+      responses:
+        '200':
+          description: Customer ageing summary and open invoices
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/CustomerAgeingEnvelope' }
+        '404': { $ref: '#/components/responses/Error' }
+        '422': { $ref: '#/components/responses/Error' }
+  /api/v1/receivables/ageing:
+    get:
+      tags: [receivables]
+      operationId: listReceivablesAgeing
+      summary: Tenant-wide AR ageing report by customer
+      description: Requires `receivables.ledger.view`. Returns paginated customers plus filtered totals across ageing buckets.
+      parameters:
+        - { name: branch_id, in: query, schema: { type: string, format: uuid } }
+        - { name: group_id, in: query, schema: { type: string, format: uuid } }
+        - { name: as_of, in: query, schema: { type: string, format: date } }
+        - { name: only_overdue, in: query, schema: { type: boolean, default: false } }
+        - $ref: '#/components/parameters/Page'
+        - $ref: '#/components/parameters/PageSize'
+        - { name: sort, in: query, description: 'Allowed: `outstanding`, `total_due`, `overdue`, `days_90_plus`, `name`. Default `-outstanding`.', schema: { type: string } }
+        - $ref: '#/components/parameters/Q'
+      responses:
+        '200':
+          description: AR ageing report
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/AgeingReportEnvelope' }
         '422': { $ref: '#/components/responses/Error' }
   /api/v1/pos/sessions:
     get:
@@ -5156,6 +5336,7 @@ components:
                 TRANSFER_ALREADY_PENDING, TRANSFER_NOT_ELIGIBLE, OVER_DISPATCH,
                 OVER_INVOICED, CONSOLIDATION_MISMATCH, DUPLICATE_DRIVER, DISPATCH_ALREADY_ASSIGNED,
                 CUSTOMER_REQUIRED, INVOICE_HAS_SETTLEMENTS, CANCELLATION_EXISTS, REVIEW_REQUIRED,
+                EXCEEDS_UNALLOCATED, PAYMENT_RECONCILED, PAYMENT_HAS_REFUNDS, REFUND_EXCEEDS_UNALLOCATED,
                 PAYLOAD_TOO_LARGE, SERVICE_UNAVAILABLE, INTERNAL_ERROR.
             message: { type: string }
             details:
@@ -6349,7 +6530,7 @@ components:
     Payment:
       type: object
       required: [id, source, number, branch, customer, payment_mode, amount, tendered, received_on, reference, notes,
-        unallocated_amount, status, created_by, created_at]
+        unallocated_amount, status, created_by, created_at, version]
       properties:
         id: { type: string, format: uuid }
         source: { type: string, enum: [pos_sale, receipt] }
@@ -6363,9 +6544,14 @@ components:
         reference: { type: string }
         notes: { type: string }
         unallocated_amount: { type: string, description: Still on account as an advance }
-        status: { type: string, enum: [recorded, cancelled] }
+        status: { type: string, enum: [recorded, reconciled, cancelled] }
+        reconciled_at: { type: [string, 'null'], format: date-time }
+        reconcile_reference: { type: string }
+        cancelled_at: { type: [string, 'null'], format: date-time }
+        cancel_reason: { type: string }
         created_by: { $ref: '#/components/schemas/Ref' }
         created_at: { type: string, format: date-time }
+        version: { type: integer }
         allocations:
           type: array
           description: Present on a single payment
@@ -6389,6 +6575,151 @@ components:
         success: { type: boolean, const: true }
         data: { type: array, items: { $ref: '#/components/schemas/Payment' } }
         meta: { $ref: '#/components/schemas/PageMeta' }
+    AllocatePaymentInput:
+      type: object
+      required: [version, allocations]
+      properties:
+        version: { type: integer }
+        allocations:
+          type: array
+          minItems: 1
+          maxItems: 100
+          items:
+            type: object
+            required: [invoice_id, amount]
+            properties:
+              invoice_id: { type: string, format: uuid }
+              amount: { type: string }
+    CancelPaymentInput:
+      type: object
+      required: [version, reason]
+      properties:
+        version: { type: integer }
+        reason: { type: string, minLength: 1, maxLength: 500 }
+    ReconcilePaymentItem:
+      type: object
+      required: [payment_id, version]
+      properties:
+        payment_id: { type: string, format: uuid }
+        version: { type: integer }
+        reference: { type: string, maxLength: 100 }
+    ReconcilePaymentsInput:
+      type: object
+      required: [items]
+      properties:
+        reference: { type: string, maxLength: 100 }
+        items: { type: array, minItems: 1, maxItems: 100, items: { $ref: '#/components/schemas/ReconcilePaymentItem' } }
+    ReconcileResultEnvelope:
+      type: object
+      required: [success, data]
+      properties:
+        success: { type: boolean, const: true }
+        data:
+          type: object
+          required: [payments]
+          properties:
+            payments: { type: array, items: { $ref: '#/components/schemas/Payment' } }
+    StandaloneRefundInput:
+      type: object
+      required: [customer_id, branch_id, payment_mode_id, amount, reason]
+      properties:
+        customer_id: { type: string, format: uuid }
+        branch_id: { type: string, format: uuid }
+        payment_mode_id: { type: string, format: uuid }
+        payment_id: { type: [string, 'null'], format: uuid }
+        amount: { type: string }
+        refund_date: { type: [string, 'null'], format: date }
+        reference: { type: string, maxLength: 100 }
+        reason: { type: string, minLength: 1, maxLength: 500 }
+    CustomerRefund:
+      type: object
+      required: [id, branch, customer, payment_mode, amount, refund_date, reference, reason, created_by, created_at]
+      properties:
+        id: { type: string, format: uuid }
+        credit_note_id: { type: [string, 'null'], format: uuid }
+        payment: { oneOf: [{ $ref: '#/components/schemas/Ref' }, { type: 'null' }] }
+        branch: { $ref: '#/components/schemas/StockBranchRef' }
+        customer: { oneOf: [{ $ref: '#/components/schemas/Ref' }, { type: 'null' }] }
+        payment_mode: { $ref: '#/components/schemas/Ref' }
+        amount: { type: string }
+        refund_date: { type: string, format: date }
+        reference: { type: string }
+        reason: { type: string }
+        created_by: { $ref: '#/components/schemas/Ref' }
+        created_at: { type: string, format: date-time }
+    CustomerRefundEnvelope:
+      type: object
+      required: [success, data]
+      properties:
+        success: { type: boolean, const: true }
+        data: { $ref: '#/components/schemas/CustomerRefund' }
+    CustomerRefundPageEnvelope:
+      type: object
+      required: [success, data, meta]
+      properties:
+        success: { type: boolean, const: true }
+        data: { type: array, items: { $ref: '#/components/schemas/CustomerRefund' } }
+        meta: { $ref: '#/components/schemas/PageMeta' }
+    AgeingBuckets:
+      type: object
+      required: [current, days_1_30, days_31_60, days_61_90, days_90_plus, total_due]
+      properties:
+        current: { type: string }
+        days_1_30: { type: string }
+        days_31_60: { type: string }
+        days_61_90: { type: string }
+        days_90_plus: { type: string }
+        total_due: { type: string }
+    CustomerAgeingRow:
+      allOf:
+        - $ref: '#/components/schemas/AgeingBuckets'
+        - type: object
+          required: [customer, invoice_count, opening_balance, unallocated_payments, outstanding]
+          properties:
+            customer: { $ref: '#/components/schemas/Ref' }
+            group: { oneOf: [{ $ref: '#/components/schemas/Ref' }, { type: 'null' }] }
+            invoice_count: { type: integer }
+            opening_balance: { type: string }
+            unallocated_payments: { type: string }
+            outstanding: { type: string }
+    AgeingReportEnvelope:
+      type: object
+      required: [success, data, meta]
+      properties:
+        success: { type: boolean, const: true }
+        data:
+          type: object
+          required: [as_of, totals, customers]
+          properties:
+            as_of: { type: string, format: date }
+            totals: { $ref: '#/components/schemas/AgeingBuckets' }
+            customers: { type: array, items: { $ref: '#/components/schemas/CustomerAgeingRow' } }
+        meta: { $ref: '#/components/schemas/PageMeta' }
+    AgeingInvoice:
+      type: object
+      required: [id, number, branch, invoice_date, due_date, days_past_due, bucket, grand_total, amount_due]
+      properties:
+        id: { type: string, format: uuid }
+        number: { type: string }
+        branch: { $ref: '#/components/schemas/Ref' }
+        invoice_date: { type: string, format: date }
+        due_date: { type: [string, 'null'], format: date }
+        days_past_due: { type: integer }
+        bucket: { type: string, enum: [current, days_1_30, days_31_60, days_61_90, days_90_plus] }
+        grand_total: { type: string }
+        amount_due: { type: string }
+    CustomerAgeingEnvelope:
+      type: object
+      required: [success, data]
+      properties:
+        success: { type: boolean, const: true }
+        data:
+          type: object
+          required: [as_of, summary, invoices]
+          properties:
+            as_of: { type: string, format: date }
+            summary: { $ref: '#/components/schemas/CustomerAgeingRow' }
+            invoices: { type: array, items: { $ref: '#/components/schemas/AgeingInvoice' } }
     InvoiceSummaryCount:
       type: object
       required: [count, amount_due]

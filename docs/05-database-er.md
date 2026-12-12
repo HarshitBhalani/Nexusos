@@ -241,6 +241,11 @@ Customer outstanding = `SUM(debit − credit)` from `ledger_entries` (cached in 
 - **`invoice_cancellations`:** `(id, tenant_id, invoice_id, reason, status ['requested','review_required','approved','rejected','completed'], supply_facts_confirmed JSONB, decision_note, requested_by/at, reviewed_by/at, approved_by/at, reversal_ledger_entry_id, completed_at, updated_at, version)` with partial unique `(tenant_id, invoice_id) WHERE status <> 'rejected'`, full tenant isolation (RLS/FORCE RLS), and grants to `nexus_app`.
 - **`ledger_entries.doc_type`** adds `invoice_reversal` (credit) and `payment_reversal` (debit); finalised unsettled invoice cancellation posts an `invoice_reversal` credit row linked by `reversal_ledger_entry_id`.
 
+**As built (Phase 7B):**
+- **`payments`** expands `status` CHECK to `('recorded','reconciled','cancelled')` and adds `reconciled_by`/`reconciled_at`/`reconcile_reference`, `cancelled_by`/`cancelled_at`/`cancel_reason`.
+- **`payment_allocations`** drops its single-allocation unique constraint in favour of a non-unique pair index (`payment_allocations_pair_ix`) so subsequent allocations remain append-only (`nexus_app` retains `SELECT, INSERT` only); allocations for `cancelled` payments are ignored at read time.
+- **`refunds`** makes `credit_note_id` nullable and adds `customer_id`, `payment_id`, `refund_date`, `reason` (`CHECK` enforces either `credit_note_id` or standalone `customer_id + reason`).
+
 ## 7. Platform services
 
 | Table | Key columns |
