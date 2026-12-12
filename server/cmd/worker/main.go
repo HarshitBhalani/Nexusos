@@ -25,6 +25,7 @@ import (
 	"github.com/nexusos/nexusos/server/internal/modules/customers"
 	"github.com/nexusos/nexusos/server/internal/modules/dataio"
 	"github.com/nexusos/nexusos/server/internal/modules/files"
+	"github.com/nexusos/nexusos/server/internal/modules/finance"
 	"github.com/nexusos/nexusos/server/internal/modules/pricing"
 	"github.com/nexusos/nexusos/server/internal/platform/config"
 	"github.com/nexusos/nexusos/server/internal/platform/database"
@@ -198,6 +199,7 @@ func registerDataTasks(ctx context.Context, cfg config.Config, mux *asynq.ServeM
 	svc := dataio.NewService(txm, filesSvc, catalog.NewService(txm), customers.NewService(txm),
 		pricing.NewService(txm), nil)
 	svc.Register(mux, log)
+	finance.NewService(txm, nil).Register(mux, log)
 	log.Info("data tasks enabled", "storage_dir", store.Dir)
 	return nil
 }

@@ -537,6 +537,9 @@ func (s *Service) IssueCreditNote(ctx context.Context, invoiceID uuid.UUID, in C
 					DocType: receivables.DocRefund, DocID: refundID, DocNumber: cnNumber, Debit: r.amount, Credit: decimal.Zero})
 			}
 		}
+		if err := rowops.CheckOpenPeriod(ctx, tx, branch.Today); err != nil {
+			return err
+		}
 		if err := receivables.Post(ctx, tx, entries); err != nil {
 			return err
 		}

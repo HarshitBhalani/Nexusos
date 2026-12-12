@@ -713,6 +713,9 @@ func (s *Service) Checkout(ctx context.Context, in CheckoutInput) (InvoiceDetail
 					Debit: decimal.Zero, Credit: p.amount})
 			}
 		}
+		if err := rowops.CheckOpenPeriod(ctx, tx, b.branch.Today); err != nil {
+			return err
+		}
 		if err := receivables.Post(ctx, tx, entries); err != nil {
 			return err
 		}

@@ -172,6 +172,9 @@ func Post(ctx context.Context, tx pgx.Tx, entries []Entry) error {
 		if e.Debit.IsNegative() || e.Credit.IsNegative() || e.Debit.IsPositive() == e.Credit.IsPositive() {
 			return errors.New("receivables: an entry needs exactly one positive side")
 		}
+		if err := rowops.CheckOpenPeriod(ctx, tx, e.Date); err != nil {
+			return err
+		}
 		id := uuid.Must(uuid.NewV7())
 		if e.ID != nil {
 			id = *e.ID

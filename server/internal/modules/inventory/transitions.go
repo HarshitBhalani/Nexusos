@@ -94,6 +94,9 @@ func allocate(ctx context.Context, tx pgx.Tx, d Document) (string, error) {
 	if err != nil {
 		return "", err
 	}
+	if err := rowops.CheckOpenPeriod(ctx, tx, date); err != nil {
+		return "", err
+	}
 	return numbering.Next(ctx, tx, tc(ctx).TenantID, entityID, numbering.StockDocument, date)
 }
 

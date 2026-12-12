@@ -27,6 +27,7 @@ import (
 	"github.com/nexusos/nexusos/server/internal/modules/customers"
 	"github.com/nexusos/nexusos/server/internal/modules/dataio"
 	"github.com/nexusos/nexusos/server/internal/modules/files"
+	"github.com/nexusos/nexusos/server/internal/modules/finance"
 	"github.com/nexusos/nexusos/server/internal/modules/identity"
 	"github.com/nexusos/nexusos/server/internal/modules/inventory"
 	"github.com/nexusos/nexusos/server/internal/modules/onboarding"
@@ -170,6 +171,7 @@ func run() error {
 			orders.NewHandler(orders.NewService(txm, billingSvc), log, requirePerm,
 				middleware.Idempotency(pool, 24*time.Hour, log)),
 			receivables.NewHandler(receivables.NewService(txm), log, requirePerm),
+			finance.NewHandler(finance.NewService(txm, jobs.AsynqEnqueuer{Client: queue}), log, requirePerm),
 		},
 	})
 
