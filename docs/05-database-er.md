@@ -246,6 +246,11 @@ Customer outstanding = `SUM(debit − credit)` from `ledger_entries` (cached in 
 - **`payment_allocations`** drops its single-allocation unique constraint in favour of a non-unique pair index (`payment_allocations_pair_ix`) so subsequent allocations remain append-only (`nexus_app` retains `SELECT, INSERT` only); allocations for `cancelled` payments are ignored at read time.
 - **`refunds`** makes `credit_note_id` nullable and adds `customer_id`, `payment_id`, `refund_date`, `reason` (`CHECK` enforces either `credit_note_id` or standalone `customer_id + reason`).
 
+**As built (Phase 8A):**
+- **`financial_years`** adds `closed_by`, `closed_at`, `reopened_by`, `reopened_at`, and `version`.
+- **`accounting_periods`:** `(id, tenant_id, fy_id, name, period_no 1..12, start_date, end_date, status ['open','locked'], locked_by/at/lock_reason, reopened_by/at/reopen_reason, version)` with non-overlapping `EXCLUDE USING gist`, RLS/FORCE RLS, and `SELECT, INSERT, UPDATE` grants to `nexus_app`. `rowops.CheckOpenPeriod` guards `receivables.Post`, walk-in `checkout`/`credit_notes`, and stock document posting (`PERIOD_LOCKED`, `FINANCIAL_YEAR_CLOSED`).
+- **`fy_closings`:** tracks async `finance:fy_close` worker jobs (`queued`, `running`, `completed`, `failed`), partial unique active job per `(tenant_id, fy_id)`, `carry_forward_count`, `total_receivables`, and structured JSONB closing snapshot without double-counting `customer_balances`.
+
 ## 7. Platform services
 
 | Table | Key columns |

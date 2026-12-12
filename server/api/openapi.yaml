@@ -71,6 +71,8 @@ tags:
     description: Delivery drivers, runs, stops, proof/signature uploads, COD collection and returns (6E)
   - name: receivables
     description: Customer balances, credit and statements (AR sub-ledger)
+  - name: finance
+    description: Financial years, accounting periods, period locks and FY closing
   - name: tax
     description: GST rule sets and tax evaluation (R6–R8)
   - name: files
@@ -3114,6 +3116,211 @@ paths:
             application/json:
               schema: { $ref: '#/components/schemas/AgeingReportEnvelope' }
         '422': { $ref: '#/components/responses/Error' }
+  /api/v1/financial-years:
+    get:
+      tags: [finance]
+      operationId: listFinancialYears
+      summary: List financial years
+      description: Requires `finance.period.view`.
+      parameters:
+        - { name: status, in: query, description: 'Comma-separated: `open`, `closing`, `closed`.', schema: { type: string } }
+        - $ref: '#/components/parameters/Page'
+        - $ref: '#/components/parameters/PageSize'
+        - { name: sort, in: query, description: 'Allowed: `start_date`, `name`, `status`. Default `-start_date`.', schema: { type: string } }
+        - $ref: '#/components/parameters/Q'
+      responses:
+        '200':
+          description: A page of financial years
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/FinancialYearPageEnvelope' }
+        '403': { $ref: '#/components/responses/Error' }
+    post:
+      tags: [finance]
+      operationId: createFinancialYear
+      summary: Create a financial year and generate its 12 monthly accounting periods
+      description: Requires `finance.period.lock`. Rejects overlapping dates (`OVERLAPPING_PERIOD`) and duplicate names (`DUPLICATE_NAME`). Audited.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/CreateFYInput' }
+      responses:
+        '201':
+          description: Created financial year with periods
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/FinancialYearDetailEnvelope' }
+        '403': { $ref: '#/components/responses/Error' }
+        '409': { $ref: '#/components/responses/Error' }
+        '422': { $ref: '#/components/responses/Error' }
+  /api/v1/financial-years/{id}:
+    parameters:
+      - $ref: '#/components/parameters/Id'
+    get:
+      tags: [finance]
+      operationId: getFinancialYear
+      summary: Get a financial year with its periods and latest closing job
+      description: Requires `finance.period.view`.
+      responses:
+        '200':
+          description: Financial year detail
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/FinancialYearDetailEnvelope' }
+        '403': { $ref: '#/components/responses/Error' }
+        '404': { $ref: '#/components/responses/Error' }
+    patch:
+      tags: [finance]
+      operationId: updateFinancialYear
+      summary: Rename an open financial year
+      description: Requires `finance.period.lock` and `version`. Audited.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/UpdateFYInput' }
+      responses:
+        '200':
+          description: Updated financial year detail
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/FinancialYearDetailEnvelope' }
+        '403': { $ref: '#/components/responses/Error' }
+        '404': { $ref: '#/components/responses/Error' }
+        '409': { $ref: '#/components/responses/Error' }
+        '422': { $ref: '#/components/responses/Error' }
+  /api/v1/financial-years/{id}/generate-periods:
+    parameters:
+      - $ref: '#/components/parameters/Id'
+    post:
+      tags: [finance]
+      operationId: generateFinancialYearPeriods
+      summary: Generate monthly accounting periods for an open FY (idempotent)
+      description: Requires `finance.period.lock`. Useful for financial years auto-created by numbering.
+      responses:
+        '200':
+          description: Financial year detail with periods
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/FinancialYearDetailEnvelope' }
+        '403': { $ref: '#/components/responses/Error' }
+        '404': { $ref: '#/components/responses/Error' }
+        '409': { $ref: '#/components/responses/Error' }
+  /api/v1/financial-years/{id}/close:
+    parameters:
+      - $ref: '#/components/parameters/Id'
+    post:
+      tags: [finance]
+      operationId: closeFinancialYear
+      summary: Close a financial year asynchronously (idempotent)
+      description: |
+        Requires `finance.fy.close`. Queues a background closing job that locks open periods, snapshots
+        sales and customer carry-forward receivables, marks the FY `closed`, and creates the next FY.
+      requestBody:
+        required: false
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/CloseFYInput' }
+      responses:
+        '200':
+          description: Already completed FY closing record
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/FYClosingEnvelope' }
+        '202':
+          description: Queued / in-progress FY closing job
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/FYClosingEnvelope' }
+        '403': { $ref: '#/components/responses/Error' }
+        '404': { $ref: '#/components/responses/Error' }
+        '409': { $ref: '#/components/responses/Error' }
+  /api/v1/financial-years/{id}/reopen:
+    parameters:
+      - $ref: '#/components/parameters/Id'
+    post:
+      tags: [finance]
+      operationId: reopenFinancialYear
+      summary: Reopen a closed financial year
+      description: Requires `finance.period.reopen` and a mandatory `reason`. Audited.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/ReopenFYInput' }
+      responses:
+        '200':
+          description: Reopened financial year
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/FinancialYearDetailEnvelope' }
+        '403': { $ref: '#/components/responses/Error' }
+        '404': { $ref: '#/components/responses/Error' }
+        '409': { $ref: '#/components/responses/Error' }
+        '422': { $ref: '#/components/responses/Error' }
+  /api/v1/financial-years/{id}/closing-report:
+    parameters:
+      - $ref: '#/components/parameters/Id'
+    get:
+      tags: [finance]
+      operationId: getFYClosingReport
+      summary: Get the FY closing report (snapshot when closed, or live preview when open)
+      description: Requires `finance.period.view`.
+      responses:
+        '200':
+          description: Financial year closing report
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ClosingReportEnvelope' }
+        '403': { $ref: '#/components/responses/Error' }
+        '404': { $ref: '#/components/responses/Error' }
+  /api/v1/periods/{id}/lock:
+    parameters:
+      - $ref: '#/components/parameters/Id'
+    post:
+      tags: [finance]
+      operationId: lockAccountingPeriod
+      summary: Lock an open accounting period
+      description: Requires `finance.period.lock`. Prevents postings dated inside the period (`PERIOD_LOCKED`). Audited.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/LockPeriodInput' }
+      responses:
+        '200':
+          description: Locked period
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/AccountingPeriodEnvelope' }
+        '403': { $ref: '#/components/responses/Error' }
+        '404': { $ref: '#/components/responses/Error' }
+        '409': { $ref: '#/components/responses/Error' }
+        '422': { $ref: '#/components/responses/Error' }
+  /api/v1/periods/{id}/reopen:
+    parameters:
+      - $ref: '#/components/parameters/Id'
+    post:
+      tags: [finance]
+      operationId: reopenAccountingPeriod
+      summary: Reopen a locked accounting period
+      description: Requires `finance.period.reopen` and a mandatory `reason`. Audited.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/ReopenPeriodInput' }
+      responses:
+        '200':
+          description: Reopened period
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/AccountingPeriodEnvelope' }
+        '403': { $ref: '#/components/responses/Error' }
+        '404': { $ref: '#/components/responses/Error' }
+        '409': { $ref: '#/components/responses/Error' }
+        '422': { $ref: '#/components/responses/Error' }
   /api/v1/pos/sessions:
     get:
       tags: [pos]
@@ -5337,6 +5544,7 @@ components:
                 OVER_INVOICED, CONSOLIDATION_MISMATCH, DUPLICATE_DRIVER, DISPATCH_ALREADY_ASSIGNED,
                 CUSTOMER_REQUIRED, INVOICE_HAS_SETTLEMENTS, CANCELLATION_EXISTS, REVIEW_REQUIRED,
                 EXCEEDS_UNALLOCATED, PAYMENT_RECONCILED, PAYMENT_HAS_REFUNDS, REFUND_EXCEEDS_UNALLOCATED,
+                PERIOD_LOCKED, OVERLAPPING_PERIOD, FINANCIAL_YEAR_CLOSED,
                 PAYLOAD_TOO_LARGE, SERVICE_UNAVAILABLE, INTERNAL_ERROR.
             message: { type: string }
             details:
@@ -6720,6 +6928,164 @@ components:
             as_of: { type: string, format: date }
             summary: { $ref: '#/components/schemas/CustomerAgeingRow' }
             invoices: { type: array, items: { $ref: '#/components/schemas/AgeingInvoice' } }
+    FinancialYear:
+      type: object
+      required: [id, name, start_date, end_date, status, open_periods, locked_periods, closed_by, closed_at,
+        reopened_by, reopened_at, created_at, version]
+      properties:
+        id: { type: string, format: uuid }
+        name: { type: string }
+        start_date: { type: string, format: date }
+        end_date: { type: string, format: date }
+        status: { type: string, enum: [open, closing, closed] }
+        open_periods: { type: integer }
+        locked_periods: { type: integer }
+        closed_by: { oneOf: [{ $ref: '#/components/schemas/Ref' }, { type: 'null' }] }
+        closed_at: { type: [string, 'null'], format: date-time }
+        reopened_by: { oneOf: [{ $ref: '#/components/schemas/Ref' }, { type: 'null' }] }
+        reopened_at: { type: [string, 'null'], format: date-time }
+        created_at: { type: string, format: date-time }
+        version: { type: integer }
+    AccountingPeriod:
+      type: object
+      required: [id, fy_id, name, period_no, start_date, end_date, status, locked_by, locked_at, lock_reason,
+        reopened_by, reopened_at, reopen_reason, version]
+      properties:
+        id: { type: string, format: uuid }
+        fy_id: { type: string, format: uuid }
+        name: { type: string }
+        period_no: { type: integer }
+        start_date: { type: string, format: date }
+        end_date: { type: string, format: date }
+        status: { type: string, enum: [open, locked] }
+        locked_by: { oneOf: [{ $ref: '#/components/schemas/Ref' }, { type: 'null' }] }
+        locked_at: { type: [string, 'null'], format: date-time }
+        lock_reason: { type: string }
+        reopened_by: { oneOf: [{ $ref: '#/components/schemas/Ref' }, { type: 'null' }] }
+        reopened_at: { type: [string, 'null'], format: date-time }
+        reopen_reason: { type: string }
+        version: { type: integer }
+    FYClosing:
+      type: object
+      required: [id, fy_id, status, started_by, started_at, completed_at, carry_forward_count, total_receivables, summary]
+      properties:
+        id: { type: string, format: uuid }
+        fy_id: { type: string, format: uuid }
+        status: { type: string, enum: [queued, running, completed, failed] }
+        started_by: { $ref: '#/components/schemas/Ref' }
+        started_at: { type: string, format: date-time }
+        completed_at: { type: [string, 'null'], format: date-time }
+        error: { type: string }
+        carry_forward_count: { type: integer }
+        total_receivables: { type: string }
+        summary: { type: object, additionalProperties: true }
+    FinancialYearDetail:
+      allOf:
+        - $ref: '#/components/schemas/FinancialYear'
+        - type: object
+          required: [periods, latest_closing]
+          properties:
+            periods: { type: array, items: { $ref: '#/components/schemas/AccountingPeriod' } }
+            latest_closing: { oneOf: [{ $ref: '#/components/schemas/FYClosing' }, { type: 'null' }] }
+    ClosingSummary:
+      type: object
+      required: [invoice_count, draft_invoice_count, taxable_sales, tax_collected, credit_notes_total,
+        receipts_total, refunds_total, invoice_reversals_total, payment_reversals_total,
+        carry_forward_count, total_receivables, balances]
+      properties:
+        invoice_count: { type: integer }
+        draft_invoice_count: { type: integer }
+        taxable_sales: { type: string }
+        tax_collected: { type: string }
+        credit_notes_total: { type: string }
+        receipts_total: { type: string }
+        refunds_total: { type: string }
+        invoice_reversals_total: { type: string }
+        payment_reversals_total: { type: string }
+        carry_forward_count: { type: integer }
+        total_receivables: { type: string }
+        balances:
+          type: array
+          items:
+            type: object
+            required: [customer_id, customer_name, closing_balance]
+            properties:
+              customer_id: { type: string, format: uuid }
+              customer_name: { type: string }
+              closing_balance: { type: string }
+    ClosingReportEnvelope:
+      type: object
+      required: [success, data]
+      properties:
+        success: { type: boolean, const: true }
+        data:
+          type: object
+          required: [financial_year, closing, summary, is_preview]
+          properties:
+            financial_year: { $ref: '#/components/schemas/FinancialYear' }
+            closing: { oneOf: [{ $ref: '#/components/schemas/FYClosing' }, { type: 'null' }] }
+            summary: { $ref: '#/components/schemas/ClosingSummary' }
+            is_preview: { type: boolean }
+    CreateFYInput:
+      type: object
+      properties:
+        name: { type: string, maxLength: 40 }
+        start_date: { type: [string, 'null'], format: date }
+        end_date: { type: [string, 'null'], format: date }
+        start_year: { type: [integer, 'null'] }
+    UpdateFYInput:
+      type: object
+      required: [version, name]
+      properties:
+        version: { type: integer }
+        name: { type: string, minLength: 1, maxLength: 40 }
+    CloseFYInput:
+      type: object
+      properties:
+        version: { type: [integer, 'null'] }
+    ReopenFYInput:
+      type: object
+      required: [version, reason]
+      properties:
+        version: { type: integer }
+        reason: { type: string, minLength: 1, maxLength: 500 }
+    LockPeriodInput:
+      type: object
+      required: [version]
+      properties:
+        version: { type: integer }
+        reason: { type: string, maxLength: 500 }
+    ReopenPeriodInput:
+      type: object
+      required: [version, reason]
+      properties:
+        version: { type: integer }
+        reason: { type: string, minLength: 1, maxLength: 500 }
+    FinancialYearPageEnvelope:
+      type: object
+      required: [success, data, meta]
+      properties:
+        success: { type: boolean, const: true }
+        data: { type: array, items: { $ref: '#/components/schemas/FinancialYear' } }
+        meta: { $ref: '#/components/schemas/PageMeta' }
+    FinancialYearDetailEnvelope:
+      type: object
+      required: [success, data]
+      properties:
+        success: { type: boolean, const: true }
+        data: { $ref: '#/components/schemas/FinancialYearDetail' }
+    AccountingPeriodEnvelope:
+      type: object
+      required: [success, data]
+      properties:
+        success: { type: boolean, const: true }
+        data: { $ref: '#/components/schemas/AccountingPeriod' }
+    FYClosingEnvelope:
+      type: object
+      required: [success, data]
+      properties:
+        success: { type: boolean, const: true }
+        data: { $ref: '#/components/schemas/FYClosing' }
     InvoiceSummaryCount:
       type: object
       required: [count, amount_due]

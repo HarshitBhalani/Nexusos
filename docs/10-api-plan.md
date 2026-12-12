@@ -79,6 +79,8 @@ State changes are explicit action endpoints, not generic PATCH of `status`:
 **Finance**
 `CRUD /financial-years` · `POST /periods/{id}/lock|reopen` · `POST /financial-years/{id}/close` (async job) · `GET /financial-years/{id}/closing-report`
 
+**As built (8A):** `GET|POST /financial-years` · `GET|PATCH /financial-years/{id}` · `POST /financial-years/{id}/generate-periods` · `POST /financial-years/{id}/close` (`202` async Asynq `finance:fy_close`, idempotent) · `POST /financial-years/{id}/reopen` · `GET /financial-years/{id}/closing-report` (snapshot or live preview) · `POST /periods/{id}/lock` · `POST /periods/{id}/reopen`. Permissions: `finance.period.view`, `finance.period.lock` (sensitive), `finance.period.reopen` (sensitive), `finance.fy.close` (sensitive). Codes: `PERIOD_LOCKED`, `OVERLAPPING_PERIOD`, `FINANCIAL_YEAR_CLOSED`.
+
 **Reports**
 `GET /reports` (catalogue filtered by permission) · `GET /reports/{key}?filters` (paginated + totals) · `POST /reports/{key}/export {format: xlsx|pdf}` → export job
 

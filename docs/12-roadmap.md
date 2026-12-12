@@ -255,7 +255,14 @@ Exit: documents 00–14 approved; open decisions closed.
 - **Phase 7 complete (7A–7C).** Next: **Phase 8 — Financial Reporting, Periods & FY Closing**.
 - **Exit:** ledger invariants hold (balance = Σ ledger); allocation never exceeds invoice/payment; credit-limit enforcement tested. **A sweet shop / distributor can run daily operations.**
 
-## Phase 8 — Real-time, Search, Printing
+## Phase 8 — Financial Reporting, Periods & FY Closing
+- **Done (8A — Financial years, accounting periods, period locks & async FY closing):**
+  - **Schema & permissions (`000022_finance_periods`):** `accounting_periods` (non-overlapping `EXCLUDE USING gist`), `fy_closings` (RLS/FORCE RLS), and metadata/version columns on `financial_years`. Added `finance.period.view`, `finance.period.lock`, `finance.period.reopen`, and `finance.fy.close`.
+  - **Period lock enforcement:** `rowops.CheckOpenPeriod` enforces locked periods (`PERIOD_LOCKED`) and closed FYs (`FINANCIAL_YEAR_CLOSED`) across `receivables.Post`, walk-in POS checkouts/credit notes, and stock document posting (`inventory`).
+  - **FY & Period API + worker (`finance:fy_close`):** `GET|POST /financial-years`, `GET|PATCH /financial-years/{id}`, `POST /financial-years/{id}/generate-periods`, `POST /periods/{id}/lock|reopen`, idempotent `POST /financial-years/{id}/close` (Asynq worker locks open periods, snapshots sales & carry-forward AR balances, marks FY closed, auto-creates next FY), `POST /financial-years/{id}/reopen`, and `GET /financial-years/{id}/closing-report`.
+  - **Tests & spec:** `finance_test.go` (`TestFinancePeriodsAndLocks`, `TestFinanceFYCloseThroughAsynq` via real Redis/Asynq) + OpenAPI endpoints/schemas. Next: **8B — Reports framework, V1 financial/GST/stock/AR reports & export jobs**.
+
+## Phase 9 — Real-time, Search, Printing
 - Notifications: records, preferences, SSE (heartbeat, Last-Event-ID replay, Redis fan-out, dedupe), FCM devices + background/foreground handling + click routing, notification centre.
 - Global search (Ctrl/Cmd+K) with recent searches.
 - Print templates: designer settings, versions, duplicate, default, preview, server PDF (headless Chromium via a worker job).
