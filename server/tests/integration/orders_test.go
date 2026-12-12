@@ -31,6 +31,7 @@ type orderDTO struct {
 	DraftRef      string  `json:"draft_ref"`
 	Status        string  `json:"status"`
 	SupplyStatus  string  `json:"supply_status"`
+	InvoiceStatus string  `json:"invoice_status"`
 	CustomerName  string  `json:"customer_name"`
 	OrderDate     string  `json:"order_date"`
 	Late          bool    `json:"late"`
