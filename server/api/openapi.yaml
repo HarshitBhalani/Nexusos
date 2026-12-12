@@ -73,6 +73,8 @@ tags:
     description: Customer balances, credit and statements (AR sub-ledger)
   - name: finance
     description: Financial years, accounting periods, period locks and FY closing
+  - name: reports
+    description: Operational, GST, receivables and inventory reporting plus async CSV/XLSX exports
   - name: tax
     description: GST rule sets and tax evaluation (R6–R8)
   - name: files
@@ -5053,6 +5055,75 @@ paths:
             application/json:
               schema: { $ref: '#/components/schemas/ExportJobEnvelope' }
         '404': { $ref: '#/components/responses/Error' }
+  /api/v1/reports:
+    get:
+      tags: [reports]
+      operationId: listReports
+      summary: List reports visible to the caller
+      description: Catalogue filtered by the caller's `reports.*.view` permissions; cost columns require `products.cost.view`.
+      responses:
+        '200':
+          description: Report definitions
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ReportCatalogueEnvelope' }
+  /api/v1/reports/{key}:
+    parameters:
+      - { name: key, in: path, required: true, schema: { type: string } }
+    get:
+      tags: [reports]
+      operationId: runReport
+      summary: Execute a report with filters, sorting and totals
+      description: Checks the report's required permission and branch scope.
+      parameters:
+        - { name: branch_id, in: query, schema: { type: string, format: uuid } }
+        - { name: customer_id, in: query, schema: { type: string, format: uuid } }
+        - { name: group_id, in: query, schema: { type: string, format: uuid } }
+        - { name: payment_mode_id, in: query, schema: { type: string, format: uuid } }
+        - { name: from, in: query, schema: { type: string, format: date } }
+        - { name: to, in: query, schema: { type: string, format: date } }
+        - { name: channel, in: query, schema: { type: string } }
+        - { name: doc_kind, in: query, schema: { type: string } }
+        - { name: status, in: query, schema: { type: string } }
+        - { name: supply_status, in: query, schema: { type: string } }
+        - { name: overdue_only, in: query, schema: { type: boolean } }
+        - { name: low_stock_only, in: query, schema: { type: boolean } }
+        - { name: late, in: query, schema: { type: boolean } }
+        - $ref: '#/components/parameters/Page'
+        - $ref: '#/components/parameters/PageSize'
+        - { name: sort, in: query, schema: { type: string } }
+        - $ref: '#/components/parameters/Q'
+      responses:
+        '200':
+          description: Paginated report rows and overall totals
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ReportResultEnvelope' }
+        '403': { $ref: '#/components/responses/Error' }
+        '404': { $ref: '#/components/responses/Error' }
+        '422': { $ref: '#/components/responses/Error' }
+  /api/v1/reports/{key}/export:
+    parameters:
+      - { name: key, in: path, required: true, schema: { type: string } }
+    post:
+      tags: [reports]
+      operationId: exportReport
+      summary: Queue a CSV or XLSX export job for a report
+      description: Requires `reports.report.export` and the report's view permission. Poll `GET /api/v1/exports/{id}` to download. Audited.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/ReportExportInput' }
+      responses:
+        '202':
+          description: Queued export job
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ExportJobEnvelope' }
+        '403': { $ref: '#/components/responses/Error' }
+        '404': { $ref: '#/components/responses/Error' }
+        '422': { $ref: '#/components/responses/Error' }
 
   /api/v1/price-groups:
     get:
@@ -9030,6 +9101,59 @@ components:
         success: { type: boolean, const: true }
         data: { type: array, items: { $ref: '#/components/schemas/ExportJob' } }
         meta: { $ref: '#/components/schemas/PageMeta' }
+    ReportColumnSpec:
+      type: object
+      required: [key, label, type]
+      properties:
+        key: { type: string }
+        label: { type: string }
+        type: { type: string, enum: [string, date, money, number, integer, boolean] }
+        align: { type: string, enum: [left, right] }
+    ReportFilterSpec:
+      type: object
+      required: [key, label, type]
+      properties:
+        key: { type: string }
+        label: { type: string }
+        type: { type: string, enum: [branch, customer, group, payment_mode, date, enum, boolean, search] }
+    ReportDefinition:
+      type: object
+      required: [key, name, category, description, permission, branch_scoped, default_sort, sorts, filters, columns]
+      properties:
+        key: { type: string }
+        name: { type: string }
+        category: { type: string, enum: [sales, gst, receivables, inventory, orders] }
+        description: { type: string }
+        permission: { type: string }
+        branch_scoped: { type: boolean }
+        default_sort: { type: string }
+        sorts: { type: array, items: { type: string } }
+        filters: { type: array, items: { $ref: '#/components/schemas/ReportFilterSpec' } }
+        columns: { type: array, items: { $ref: '#/components/schemas/ReportColumnSpec' } }
+    ReportCatalogueEnvelope:
+      type: object
+      required: [success, data]
+      properties:
+        success: { type: boolean, const: true }
+        data: { type: array, items: { $ref: '#/components/schemas/ReportDefinition' } }
+    ReportResultEnvelope:
+      type: object
+      required: [success, data, meta]
+      properties:
+        success: { type: boolean, const: true }
+        data:
+          type: object
+          required: [report, rows, totals]
+          properties:
+            report: { $ref: '#/components/schemas/ReportDefinition' }
+            rows: { type: array, items: { type: object, additionalProperties: true } }
+            totals: { type: object, additionalProperties: true }
+        meta: { $ref: '#/components/schemas/PageMeta' }
+    ReportExportInput:
+      type: object
+      properties:
+        format: { type: string, enum: [csv, xlsx], default: xlsx }
+        params: { type: object, additionalProperties: { type: string } }
     TenantSettings:
       type: object
       required: [date_format, fy_start_month, enabled_modules, negative_stock_policy, pricing_tax_mode, round_off_step,

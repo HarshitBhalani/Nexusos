@@ -84,6 +84,8 @@ State changes are explicit action endpoints, not generic PATCH of `status`:
 **Reports**
 `GET /reports` (catalogue filtered by permission) · `GET /reports/{key}?filters` (paginated + totals) · `POST /reports/{key}/export {format: xlsx|pdf}` → export job
 
+**As built (8B):** `GET /reports` (permission-filtered catalogue across `sales`, `gst`, `receivables`, `inventory`, `orders`) · `GET /reports/{key}` (supports 8 V1 reports: `sales_register`, `sales_by_product`, `gst_sales_summary`, `gst_hsn_summary`, `collections_register`, `customer_outstanding`, `stock_valuation`, `order_fulfilment` with branch scoping, sorting, pagination and full-set totals) · `POST /reports/{key}/export` (`csv`/`xlsx`, queues `export_jobs` `kind='report'` through `dataio` Asynq worker with `Caller` permissions & branch scope). Permissions: `reports.sales.view`, `reports.gst.view`, `reports.receivables.view`, `reports.inventory.view`, `reports.report.export`.
+
 **Notifications & realtime**
 `GET /notifications` (cursor) · `GET /notifications/unread-count` · `POST /notifications/{id}/read|archive` · `POST /notifications/read-all` · `GET|PUT /notifications/preferences` · `POST /notifications/devices` · `DELETE /notifications/devices/{token}` · `GET /events/stream` (SSE)
 
