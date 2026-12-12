@@ -36,6 +36,7 @@ import (
 	"github.com/nexusos/nexusos/server/internal/modules/org"
 	"github.com/nexusos/nexusos/server/internal/modules/pricing"
 	"github.com/nexusos/nexusos/server/internal/modules/receivables"
+	"github.com/nexusos/nexusos/server/internal/modules/reports"
 	"github.com/nexusos/nexusos/server/internal/modules/system"
 	"github.com/nexusos/nexusos/server/internal/modules/taxes"
 	"github.com/nexusos/nexusos/server/internal/modules/team"
@@ -158,6 +159,8 @@ func newApp(t *testing.T, policy identity.Policy) *app {
 	customersSvc := customers.NewService(txm)
 	pricingSvc := pricing.NewService(txm)
 	dataSvc := dataio.NewService(txm, filesSvc, catalogSvc, customersSvc, pricingSvc, nil)
+	reportsSvc := reports.NewService(txm, dataSvc)
+	dataSvc.SetReportExporter(reportsSvc)
 	dataSvc.SetQueue(inlineQueue{dataSvc})
 	requirePerm := func(key string) func(http.Handler) http.Handler { return middleware.RequirePermission(key, log) }
 	taxesSvc := taxes.NewService(txm, false)
@@ -190,6 +193,7 @@ func newApp(t *testing.T, policy identity.Policy) *app {
 				middleware.Idempotency(db, 24*time.Hour, log)),
 			receivables.NewHandler(receivables.NewService(txm), log, requirePerm),
 			finance.NewHandler(finSvc, log, requirePerm),
+			reports.NewHandler(reportsSvc, log, requirePerm),
 		},
 	})
 	srv := httptest.NewServer(router)
