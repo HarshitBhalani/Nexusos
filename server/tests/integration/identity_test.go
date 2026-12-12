@@ -39,6 +39,7 @@ import (
 	"github.com/nexusos/nexusos/server/internal/modules/pricing"
 	"github.com/nexusos/nexusos/server/internal/modules/receivables"
 	"github.com/nexusos/nexusos/server/internal/modules/reports"
+	"github.com/nexusos/nexusos/server/internal/modules/search"
 	"github.com/nexusos/nexusos/server/internal/modules/system"
 	"github.com/nexusos/nexusos/server/internal/modules/taxes"
 	"github.com/nexusos/nexusos/server/internal/modules/team"
@@ -204,6 +205,7 @@ func newApp(t *testing.T, policy identity.Policy) *app {
 			finance.NewHandler(finSvc, log, requirePerm),
 			reports.NewHandler(reportsSvc, log, requirePerm),
 			notifications.NewHandler(notifSvc, log),
+			search.NewHandler(search.NewService(txm), log),
 		},
 	})
 	srv := httptest.NewServer(router)
