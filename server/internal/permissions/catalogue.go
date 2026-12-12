@@ -114,6 +114,13 @@ const (
 	FinancePeriodLock   = "finance.period.lock"
 	FinancePeriodReopen = "finance.period.reopen"
 	FinanceFYClose      = "finance.fy.close"
+
+	// Phase 8B: financial and operational reporting.
+	ReportViewSales       = "reports.sales.view"
+	ReportViewGST         = "reports.gst.view"
+	ReportViewReceivables = "reports.receivables.view"
+	ReportViewInventory   = "reports.inventory.view"
+	ReportExport          = "reports.report.export"
 )
 
 var catalogue = []Permission{
@@ -192,6 +199,11 @@ var catalogue = []Permission{
 	{Key: FinancePeriodLock, Module: "finance", Description: "Create financial years and lock accounting periods", Sensitive: true},
 	{Key: FinancePeriodReopen, Module: "finance", Description: "Reopen locked accounting periods", Sensitive: true},
 	{Key: FinanceFYClose, Module: "finance", Description: "Close financial years and compute carry-forward reports", Sensitive: true},
+	{Key: ReportViewSales, Module: "reports", Description: "View sales, product and order fulfilment reports", BranchScoped: true},
+	{Key: ReportViewGST, Module: "reports", Description: "View GST sales and HSN summary reports", BranchScoped: true},
+	{Key: ReportViewReceivables, Module: "reports", Description: "View collections and customer outstanding reports"},
+	{Key: ReportViewInventory, Module: "reports", Description: "View stock valuation and low-stock reports", BranchScoped: true},
+	{Key: ReportExport, Module: "reports", Description: "Export reports to CSV or Excel"},
 }
 
 var byKey = func() map[string]Permission {
