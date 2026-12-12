@@ -36,6 +36,7 @@ import {
   StockPage,
 } from '@/modules/inventory';
 import { OnboardingPage } from '@/modules/onboarding';
+import { OrderDetailPage, OrderFormPage, OrderTypesPage, OrdersPage } from '@/modules/orders';
 import { CounterBoardPage, PosPage, SalesPage } from '@/modules/pos';
 import {
   CreditNoteDetailPage,
@@ -213,6 +214,15 @@ const billingRoutes: RouteObject[] = [
   },
 ];
 
+const orderRoutes: RouteObject[] = [
+  page('orders', OrdersPage, 'Orders', 'orders.order.view', [
+    page('new', OrderFormPage, 'New order', 'orders.order.manage'),
+    page(':orderId', OrderDetailPage, 'Order', 'orders.order.view', [
+      page('edit', OrderFormPage, 'Edit', 'orders.order.manage'),
+    ]),
+  ]),
+];
+
 const SETTINGS_COMPONENTS: Readonly<Record<SettingsPageKey, ComponentType>> = {
   'settings/sessions': SessionsPage,
   'settings/password': ChangePasswordPage,
@@ -220,6 +230,7 @@ const SETTINGS_COMPONENTS: Readonly<Record<SettingsPageKey, ComponentType>> = {
   'settings/business-entities': BusinessEntitiesPage,
   'settings/roles': RolesPage,
   'settings/team': TeamPage,
+  'settings/order-types': OrderTypesPage,
 };
 
 /** Settings routes come from SETTINGS_PAGES, so the sidebar and the page gate share one permission. */
@@ -297,6 +308,7 @@ export const appRoutes: RouteObject[] = [
                       ...inventoryRoutes,
                       ...posRoutes,
                       ...billingRoutes,
+                      ...orderRoutes,
                       {
                         path: 'settings',
                         element: <SettingsLayout />,

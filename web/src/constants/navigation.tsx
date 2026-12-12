@@ -42,6 +42,12 @@ export const SETTINGS_PAGES = [
   },
   { key: 'settings/team', label: 'Team', path: 'settings/team', permission: 'team.member.view' },
   { key: 'settings/roles', label: 'Roles', path: 'settings/roles', permission: 'team.role.view' },
+  {
+    key: 'settings/order-types',
+    label: 'Order types',
+    path: 'settings/order-types',
+    permission: 'orders.type.manage',
+  },
 ] as const satisfies readonly NavItem[];
 
 export type SettingsPageKey = (typeof SETTINGS_PAGES)[number]['key'];
@@ -241,6 +247,21 @@ const DATA: NavItem = {
   ],
 };
 
+const ORDERS: NavItem = {
+  key: 'orders-section',
+  label: 'Orders',
+  icon: <FileTextOutlined />,
+  children: [
+    { key: 'orders', label: 'Orders', path: 'orders', permission: 'orders.order.view' },
+    {
+      key: 'orders/new',
+      label: 'New order',
+      path: 'orders/new',
+      permission: 'orders.order.manage',
+    },
+  ],
+};
+
 /** Bulk counters collect payments against accounts; setup stays in management. */
 const BILLING_DESK: NavItem = { ...BILLING, children: BILLING.children?.slice(0, 3) };
 
@@ -252,7 +273,7 @@ const LOOKUPS: readonly NavItem[] = [
 
 export const NAVIGATION: Readonly<Record<Workspace, readonly NavItem[]>> = {
   retail: [OVERVIEW, POS, ...LOOKUPS, INVENTORY, SYSTEM],
-  bulk: [OVERVIEW, ...LOOKUPS, BILLING_DESK, INVENTORY, SYSTEM],
+  bulk: [OVERVIEW, ORDERS, ...LOOKUPS, BILLING_DESK, INVENTORY, SYSTEM],
   management: [OVERVIEW, CATALOGUE, CUSTOMERS, PRICING, BILLING, INVENTORY, DATA, SETTINGS, SYSTEM],
 };
 
