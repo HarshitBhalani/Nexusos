@@ -37,6 +37,7 @@ import (
 	"github.com/nexusos/nexusos/server/internal/modules/orders"
 	"github.com/nexusos/nexusos/server/internal/modules/org"
 	"github.com/nexusos/nexusos/server/internal/modules/pricing"
+	"github.com/nexusos/nexusos/server/internal/modules/printing"
 	"github.com/nexusos/nexusos/server/internal/modules/receivables"
 	"github.com/nexusos/nexusos/server/internal/modules/reports"
 	"github.com/nexusos/nexusos/server/internal/modules/search"
@@ -206,6 +207,7 @@ func newApp(t *testing.T, policy identity.Policy) *app {
 			reports.NewHandler(reportsSvc, log, requirePerm),
 			notifications.NewHandler(notifSvc, log),
 			search.NewHandler(search.NewService(txm), log),
+			printing.NewHandler(printing.NewService(txm), log, requirePerm),
 		},
 	})
 	srv := httptest.NewServer(router)
