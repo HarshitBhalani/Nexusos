@@ -236,6 +236,11 @@ Customer outstanding = `SUM(debit − credit)` from `ledger_entries` (cached in 
 - **`refunds`:** credit note, branch, session, payment mode, amount, reference. Insert only.
 - **`ledger_entries.doc_type`** adds `credit_note` (credit) and `refund` (debit). `payment_allocations` still links payments only; a credit note settles its own invoice through `amount_credited`.
 
+**As built (Phase 7A):**
+- **`invoices`** gains `discarded_by`, `discarded_at`, and `discard_reason` (`CHECK` enforces non-empty `discard_reason` and `discarded_at` when `status = 'discarded'`). Bulk draft invoices hold `number = NULL` (generated `draft_ref` via `DRAFT-xxxxxxxx`) and reserve `order_items.invoiced_qty` (`invoice_orders.active = true`) without writing AR ledger entries until `POST /invoices/{id}/finalise`. Discarding a draft marks `status = 'discarded'`, decrements `invoiced_qty`, and deactivates `invoice_orders`.
+- **`invoice_cancellations`:** `(id, tenant_id, invoice_id, reason, status ['requested','review_required','approved','rejected','completed'], supply_facts_confirmed JSONB, decision_note, requested_by/at, reviewed_by/at, approved_by/at, reversal_ledger_entry_id, completed_at, updated_at, version)` with partial unique `(tenant_id, invoice_id) WHERE status <> 'rejected'`, full tenant isolation (RLS/FORCE RLS), and grants to `nexus_app`.
+- **`ledger_entries.doc_type`** adds `invoice_reversal` (credit) and `payment_reversal` (debit); finalised unsettled invoice cancellation posts an `invoice_reversal` credit row linked by `reversal_ledger_entry_id`.
+
 ## 7. Platform services
 
 | Table | Key columns |

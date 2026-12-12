@@ -2706,6 +2706,26 @@ paths:
             application/json:
               schema: { $ref: '#/components/schemas/InvoicePageEnvelope' }
         '422': { $ref: '#/components/responses/Error' }
+    post:
+      tags: [billing]
+      operationId: createDraftInvoice
+      summary: Create a draft bulk invoice from confirmed orders (R2, R4, R10)
+      description: |
+        Requires `billing.invoice.manage` in `branch_id`. Allocates no invoice number (`number: null`) and posts no AR ledger entry until finalisation. Reserves `order_items.invoiced_qty`. Audited.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/DraftInvoiceInput' }
+      responses:
+        '201':
+          description: The draft invoice
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/InvoiceDetailEnvelope' }
+        '403': { $ref: '#/components/responses/Error' }
+        '409': { $ref: '#/components/responses/Error' }
+        '422': { $ref: '#/components/responses/Error' }
   /api/v1/invoices/{id}:
     parameters:
       - $ref: '#/components/parameters/Id'
@@ -2720,6 +2740,98 @@ paths:
             application/json:
               schema: { $ref: '#/components/schemas/InvoiceDetailEnvelope' }
         '404': { $ref: '#/components/responses/Error' }
+    patch:
+      tags: [billing]
+      operationId: updateDraftInvoice
+      summary: Update due date or notes on a draft invoice (R2)
+      description: Requires `billing.invoice.manage` in the invoice's branch and `version`. Audited.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/DraftInvoicePatch' }
+      responses:
+        '200':
+          description: Updated draft invoice
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/InvoiceDetailEnvelope' }
+        '403': { $ref: '#/components/responses/Error' }
+        '404': { $ref: '#/components/responses/Error' }
+        '409': { $ref: '#/components/responses/Error' }
+        '422': { $ref: '#/components/responses/Error' }
+  /api/v1/invoices/{id}/finalise:
+    parameters:
+      - $ref: '#/components/parameters/Id'
+      - $ref: '#/components/parameters/IdempotencyKey'
+    post:
+      tags: [billing]
+      operationId: finaliseInvoice
+      summary: Finalise a draft invoice, assign its number, and post AR (R2)
+      description: |
+        Requires `billing.invoice.manage`. Allocates an `INV` number from `number_series`, verifies customer approval and credit limit (use `override_credit_limit` with `billing.credit.override`), and posts a debit ledger entry. Idempotent. Audited.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/FinaliseInvoiceInput' }
+      responses:
+        '200':
+          description: Finalised invoice
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/InvoiceDetailEnvelope' }
+        '403': { $ref: '#/components/responses/Error' }
+        '404': { $ref: '#/components/responses/Error' }
+        '409': { $ref: '#/components/responses/Error' }
+        '422': { $ref: '#/components/responses/Error' }
+  /api/v1/invoices/{id}/discard:
+    parameters:
+      - $ref: '#/components/parameters/Id'
+    post:
+      tags: [billing]
+      operationId: discardInvoice
+      summary: Discard an unfinalised draft invoice (R2)
+      description: Requires `billing.invoice.manage`. Marks status `discarded` without using a sequence number and releases `order_items.invoiced_qty`. Audited.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/DiscardInvoiceInput' }
+      responses:
+        '200':
+          description: Discarded invoice
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/InvoiceDetailEnvelope' }
+        '403': { $ref: '#/components/responses/Error' }
+        '404': { $ref: '#/components/responses/Error' }
+        '409': { $ref: '#/components/responses/Error' }
+        '422': { $ref: '#/components/responses/Error' }
+  /api/v1/invoices/{id}/cancel:
+    parameters:
+      - $ref: '#/components/parameters/Id'
+    post:
+      tags: [billing]
+      operationId: requestInvoiceCancellation
+      summary: Request cancellation of a finalised unsettled invoice (R3)
+      description: |
+        Requires `billing.invoice.cancel`. Rejects invoices with applied payments or credit notes (`INVOICE_HAS_SETTLEMENTS`). Moves directly to `requested` if un-supplied, or `review_required` when retail or goods were supplied/dispatched. Audited.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/CancelInvoiceRequestInput' }
+      responses:
+        '201':
+          description: The created cancellation request
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/InvoiceCancellationEnvelope' }
+        '403': { $ref: '#/components/responses/Error' }
+        '404': { $ref: '#/components/responses/Error' }
+        '409': { $ref: '#/components/responses/Error' }
+        '422': { $ref: '#/components/responses/Error' }
   /api/v1/payments:
     get:
       tags: [billing]
@@ -3632,6 +3744,112 @@ paths:
             application/json:
               schema: { $ref: '#/components/schemas/InvoiceDetailEnvelope' }
         '403': { $ref: '#/components/responses/Error' }
+        '409': { $ref: '#/components/responses/Error' }
+        '422': { $ref: '#/components/responses/Error' }
+  /api/v1/invoice-cancellations:
+    get:
+      tags: [billing]
+      operationId: listInvoiceCancellations
+      summary: List invoice cancellation requests in the caller's branches
+      description: Requires `billing.invoice.view`.
+      parameters:
+        - { name: branch_id, in: query, schema: { type: string, format: uuid } }
+        - { name: invoice_id, in: query, schema: { type: string, format: uuid } }
+        - { name: status, in: query, description: 'Comma-separated: `requested`, `review_required`, `approved`, `rejected`, `completed`.', schema: { type: string } }
+        - $ref: '#/components/parameters/Page'
+        - $ref: '#/components/parameters/PageSize'
+        - { name: sort, in: query, description: 'Allowed: `requested_at`, `status`. Default `-requested_at`.', schema: { type: string } }
+      responses:
+        '200':
+          description: A page of invoice cancellation requests
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/InvoiceCancellationPageEnvelope' }
+        '403': { $ref: '#/components/responses/Error' }
+        '422': { $ref: '#/components/responses/Error' }
+  /api/v1/invoice-cancellations/{id}:
+    parameters:
+      - $ref: '#/components/parameters/Id'
+    get:
+      tags: [billing]
+      operationId: getInvoiceCancellation
+      summary: Get an invoice cancellation request
+      description: Requires `billing.invoice.view`.
+      responses:
+        '200':
+          description: The cancellation request
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/InvoiceCancellationEnvelope' }
+        '403': { $ref: '#/components/responses/Error' }
+        '404': { $ref: '#/components/responses/Error' }
+  /api/v1/invoice-cancellations/{id}/review:
+    parameters:
+      - $ref: '#/components/parameters/Id'
+    post:
+      tags: [billing]
+      operationId: reviewInvoiceCancellation
+      summary: Record supply-fact confirmation for a review_required cancellation (R3)
+      description: Requires `billing.invoice.review`. Moves status from `review_required` to `requested`. Audited.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/ReviewCancellationInput' }
+      responses:
+        '200':
+          description: Reviewed cancellation request
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/InvoiceCancellationEnvelope' }
+        '403': { $ref: '#/components/responses/Error' }
+        '404': { $ref: '#/components/responses/Error' }
+        '409': { $ref: '#/components/responses/Error' }
+        '422': { $ref: '#/components/responses/Error' }
+  /api/v1/invoice-cancellations/{id}/approve:
+    parameters:
+      - $ref: '#/components/parameters/Id'
+    post:
+      tags: [billing]
+      operationId: approveInvoiceCancellation
+      summary: Approve a reviewed cancellation request, cancel invoice, and post AR reversal (R3)
+      description: Requires `billing.invoice.cancel`. Rejects `review_required` (`REVIEW_REQUIRED`) and settled invoices (`INVOICE_HAS_SETTLEMENTS`). Marks invoice `cancelled`, posts `invoice_reversal` credit ledger entry, and releases order invoiced quantities. Audited.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/DecisionCancellationInput' }
+      responses:
+        '200':
+          description: Completed cancellation request
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/InvoiceCancellationEnvelope' }
+        '403': { $ref: '#/components/responses/Error' }
+        '404': { $ref: '#/components/responses/Error' }
+        '409': { $ref: '#/components/responses/Error' }
+        '422': { $ref: '#/components/responses/Error' }
+  /api/v1/invoice-cancellations/{id}/reject:
+    parameters:
+      - $ref: '#/components/parameters/Id'
+    post:
+      tags: [billing]
+      operationId: rejectInvoiceCancellation
+      summary: Reject a pending invoice cancellation request
+      description: Requires `billing.invoice.cancel`. Leaves the invoice finalised. Audited.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/DecisionCancellationInput' }
+      responses:
+        '200':
+          description: Rejected cancellation request
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/InvoiceCancellationEnvelope' }
+        '403': { $ref: '#/components/responses/Error' }
+        '404': { $ref: '#/components/responses/Error' }
         '409': { $ref: '#/components/responses/Error' }
         '422': { $ref: '#/components/responses/Error' }
   /api/v1/drivers:
@@ -4937,6 +5155,7 @@ components:
                 DUPLICATE_ORDER_TYPE, INSUFFICIENT_AVAILABLE_STOCK, QUOTATION_EXPIRED,
                 TRANSFER_ALREADY_PENDING, TRANSFER_NOT_ELIGIBLE, OVER_DISPATCH,
                 OVER_INVOICED, CONSOLIDATION_MISMATCH, DUPLICATE_DRIVER, DISPATCH_ALREADY_ASSIGNED,
+                CUSTOMER_REQUIRED, INVOICE_HAS_SETTLEMENTS, CANCELLATION_EXISTS, REVIEW_REQUIRED,
                 PAYLOAD_TOO_LARGE, SERVICE_UNAVAILABLE, INTERNAL_ERROR.
             message: { type: string }
             details:
@@ -6019,7 +6238,7 @@ components:
       allOf:
         - $ref: '#/components/schemas/InvoiceTotals'
         - type: object
-          required: [id, doc_kind, channel, number, status, business_entity_id, branch, customer, customer_name,
+          required: [id, doc_kind, channel, number, draft_ref, status, business_entity_id, branch, customer, customer_name,
             customer_phone, customer_gstin, invoice_date, due_date, supplier_gstin, supplier_state,
             place_of_supply_state, inter_state, tax_rule_version, tax_validation_status, declaration,
             pricing_tax_mode, amount_paid, amount_credited, amount_due, pos_session_id, counter_status, payment_status, notes,
@@ -6029,6 +6248,7 @@ components:
             doc_kind: { type: string, enum: [tax_invoice, bill_of_supply] }
             channel: { type: string, enum: [retail, bulk] }
             number: { type: [string, 'null'], maxLength: 16, description: Null while a draft (R2) }
+            draft_ref: { type: string, description: Server-assigned DRAFT-xxxxxxxx reference }
             status: { type: string, enum: [draft, discarded, finalised, cancelled] }
             business_entity_id: { type: string, format: uuid }
             branch: { $ref: '#/components/schemas/StockBranchRef' }
@@ -6055,6 +6275,8 @@ components:
             early_reason: { type: string }
             payment_status: { type: string, enum: [unpaid, partial, paid] }
             notes: { type: string }
+            discarded_at: { type: [string, 'null'], format: date-time }
+            discard_reason: { type: string }
             created_by: { $ref: '#/components/schemas/Ref' }
             finalised_at: { type: [string, 'null'], format: date-time }
             created_at: { type: string, format: date-time }
@@ -6747,6 +6969,101 @@ components:
         reason: { type: string, minLength: 1, maxLength: 500 }
         lines: { type: array, minItems: 1, maxItems: 200, items: { $ref: '#/components/schemas/DispatchLineInput' } }
         override_credit_limit: { type: boolean }
+    DraftLineInput:
+      type: object
+      required: [order_id, order_item_id, qty]
+      properties:
+        order_id: { type: string, format: uuid }
+        order_item_id: { type: string, format: uuid }
+        qty: { type: string }
+    DraftInvoiceInput:
+      type: object
+      required: [branch_id, lines]
+      properties:
+        branch_id: { type: string, format: uuid }
+        due_date: { type: [string, 'null'], format: date }
+        notes: { type: string, maxLength: 2000 }
+        lines: { type: array, minItems: 1, maxItems: 200, items: { $ref: '#/components/schemas/DraftLineInput' } }
+    DraftInvoicePatch:
+      type: object
+      required: [version]
+      properties:
+        version: { type: integer }
+        due_date: { type: [string, 'null'], format: date }
+        notes: { type: [string, 'null'], maxLength: 2000 }
+    FinaliseInvoiceInput:
+      type: object
+      required: [version]
+      properties:
+        version: { type: integer }
+        override_credit_limit: { type: boolean }
+    DiscardInvoiceInput:
+      type: object
+      required: [version, reason]
+      properties:
+        version: { type: integer }
+        reason: { type: string, minLength: 1, maxLength: 500 }
+    InvoiceCancellation:
+      type: object
+      required: [id, invoice_id, invoice_number, channel, branch, customer, customer_name, grand_total,
+        reason, status, supply_facts_confirmed, decision_note, requested_by, requested_at,
+        reviewed_by, reviewed_at, approved_by, approved_at, reversal_ledger_entry_id,
+        completed_at, updated_at, version]
+      properties:
+        id: { type: string, format: uuid }
+        invoice_id: { type: string, format: uuid }
+        invoice_number: { type: [string, 'null'] }
+        channel: { type: string, enum: [retail, bulk] }
+        branch: { $ref: '#/components/schemas/StockBranchRef' }
+        customer: { oneOf: [{ $ref: '#/components/schemas/Ref' }, { type: 'null' }] }
+        customer_name: { type: string }
+        grand_total: { type: string }
+        reason: { type: string }
+        status: { type: string, enum: [requested, review_required, approved, rejected, completed] }
+        supply_facts_confirmed: { type: object, additionalProperties: true }
+        decision_note: { type: string }
+        requested_by: { $ref: '#/components/schemas/Ref' }
+        requested_at: { type: string, format: date-time }
+        reviewed_by: { oneOf: [{ $ref: '#/components/schemas/Ref' }, { type: 'null' }] }
+        reviewed_at: { type: [string, 'null'], format: date-time }
+        approved_by: { oneOf: [{ $ref: '#/components/schemas/Ref' }, { type: 'null' }] }
+        approved_at: { type: [string, 'null'], format: date-time }
+        reversal_ledger_entry_id: { type: [string, 'null'], format: uuid }
+        completed_at: { type: [string, 'null'], format: date-time }
+        updated_at: { type: string, format: date-time }
+        version: { type: integer }
+    CancelInvoiceRequestInput:
+      type: object
+      required: [version, reason]
+      properties:
+        version: { type: integer }
+        reason: { type: string, minLength: 1, maxLength: 500 }
+    ReviewCancellationInput:
+      type: object
+      required: [version, supply_facts_confirmed]
+      properties:
+        version: { type: integer }
+        decision_note: { type: string, maxLength: 500 }
+        supply_facts_confirmed: { type: object, additionalProperties: true }
+    DecisionCancellationInput:
+      type: object
+      required: [version]
+      properties:
+        version: { type: integer }
+        reason: { type: string, maxLength: 500 }
+    InvoiceCancellationEnvelope:
+      type: object
+      required: [success, data]
+      properties:
+        success: { type: boolean, const: true }
+        data: { $ref: '#/components/schemas/InvoiceCancellation' }
+    InvoiceCancellationPageEnvelope:
+      type: object
+      required: [success, data, meta]
+      properties:
+        success: { type: boolean, const: true }
+        data: { type: array, items: { $ref: '#/components/schemas/InvoiceCancellation' } }
+        meta: { $ref: '#/components/schemas/PageMeta' }
     DispatchLine:
       type: object
       required: [id, order_id, order_number, order_item_id, variant_id, sku, name, unit, qty]

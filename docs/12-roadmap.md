@@ -238,6 +238,11 @@ Exit: documents 00–14 approved; open decisions closed.
 - Invoice from bulk orders (single + consolidated), drafts, finalise, cancel, due dates, PDF.
 - Cancellation workflow by supply status with review path (R3), credit notes, payment allocation (partial, multi-invoice, unallocated credit), adjustments, refunds, reconciliation.
 - Customer outstanding, ageing, statements; group balances.
+- **Done (7A — Draft bulk invoices & invoice cancellation workflow backend):**
+  - **Schema & permissions:** `000020_advanced_billing` extends `ledger_entries.doc_type` with `invoice_reversal` and `payment_reversal`, adds `discarded_by`/`discarded_at`/`discard_reason` on `invoices`, and creates `invoice_cancellations` with RLS/FORCE RLS. Added `billing.invoice.manage`, `billing.invoice.cancel`, and `billing.invoice.review` (assigned to admin, manager, accountant).
+  - **Draft bulk invoices (R2/R4/R10):** `POST /invoices` drafts same-customer/entity/branch bulk invoices with `number = NULL` (`draft_ref`), reserves `order_items.invoiced_qty`, and skips AR posting until `POST /invoices/{id}/finalise` (idempotent; assigns `INV` number, runs customer approval/credit checks, posts `DocInvoice`). `PATCH /invoices/{id}` updates draft `due_date`/`notes`; `POST /invoices/{id}/discard` marks `discarded` and releases `invoiced_qty`.
+  - **Cancellation workflow (R3):** `POST /invoices/{id}/cancel` rejects settled invoices (`INVOICE_HAS_SETTLEMENTS`) and routes un-supplied invoices directly to `requested` while retail or supplied/dispatched invoices enter `review_required`. `POST /invoice-cancellations/{id}/review` records `supply_facts_confirmed`, `approve` cancels the invoice + posts `invoice_reversal` AR credit + releases `invoiced_qty`, and `reject` keeps the invoice finalised.
+  - **Tests & spec:** `billing_advanced_test.go` (`TestDraftInvoicesAndCancellationWorkflow`) + OpenAPI endpoints and schemas. Next: **7B — Payment allocation, reversal, reconciliation, standalone refunds & AR ageing**.
 - **Exit:** ledger invariants hold (balance = Σ ledger); allocation never exceeds invoice/payment; credit-limit enforcement tested. **A sweet shop / distributor can run daily operations.**
 
 ## Phase 8 — Real-time, Search, Printing
