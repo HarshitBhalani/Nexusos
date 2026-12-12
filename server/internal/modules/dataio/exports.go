@@ -150,6 +150,42 @@ func (s *Service) CreateExport(ctx context.Context, in ExportInput, c Caller) (E
 	return job, nil
 }
 
+// CreateReportExport queues a background report export (csv/xlsx) using the
+// caller's captured branch scope and cost permissions.
+func (s *Service) CreateReportExport(ctx context.Context, format string, params map[string]any, c Caller) (ExportJob, error) {
+	if format == "" {
+		format = "xlsx"
+	}
+	if format != "csv" && format != "xlsx" {
+		return ExportJob{}, rowops.FieldErr("format", "Use csv or xlsx.")
+	}
+	if params == nil {
+		params = map[string]any{}
+	}
+	var job ExportJob
+	err := s.tx.WithTenantTx(ctx, func(tx pgx.Tx) error {
+		id := uuid.New()
+		if _, err := tx.Exec(ctx, `INSERT INTO export_jobs (id, tenant_id, kind, format, params, caller, created_by)
+			VALUES ($1, app_current_tenant(), 'report', $2, $3, $4, $5)`, id, format, params, c, tc(ctx).UserID); err != nil {
+			return err
+		}
+		if err := recordAudit(ctx, tx, "report.exported", "export_job", id,
+			map[string]any{"kind": "report", "format": format, "params": params}); err != nil {
+			return err
+		}
+		var err error
+		job, err = s.loadExport(ctx, tx, id, false)
+		return err
+	})
+	if err != nil {
+		return job, err
+	}
+	if err := s.enqueue(ctx, "export_jobs", TaskExportRun, job.ID); err != nil {
+		return job, err
+	}
+	return job, nil
+}
+
 func (s *Service) Export(ctx context.Context, id uuid.UUID) (ExportJob, error) {
 	var j ExportJob
 	err := s.tx.WithTenantTx(ctx, func(tx pgx.Tx) error {
@@ -212,10 +248,21 @@ func (s *Service) runExport(ctx context.Context, id uuid.UUID) error {
 	if err != nil {
 		return err
 	}
-	k := kinds[job.Kind]
 	// One transaction: the file row and the job completion commit together.
 	return s.tx.WithTenantTx(ctx, func(tx pgx.Tx) error {
-		sh, err := k.export(ctx, tx, job.Params, job.caller)
+		var (
+			sh  sheet.Sheet
+			err error
+		)
+		if job.Kind == "report" {
+			if s.reports == nil {
+				return errors.New("dataio: report exporter not wired")
+			}
+			sh, err = s.reports.ExportReport(ctx, tx, job.Params, job.caller)
+		} else {
+			k := kinds[job.Kind]
+			sh, err = k.export(ctx, tx, job.Params, job.caller)
+		}
 		if err != nil {
 			var ae *apperr.Error
 			if errors.As(err, &ae) && ae.Kind != apperr.KindInternal {

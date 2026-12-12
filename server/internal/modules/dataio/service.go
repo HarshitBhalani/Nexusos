@@ -25,6 +25,7 @@ import (
 	"github.com/nexusos/nexusos/server/internal/shared/apperr"
 	"github.com/nexusos/nexusos/server/internal/shared/listq"
 	"github.com/nexusos/nexusos/server/internal/shared/rowops"
+	"github.com/nexusos/nexusos/server/internal/shared/sheet"
 	"github.com/nexusos/nexusos/server/internal/tenancy"
 )
 
@@ -48,11 +49,18 @@ type Queue interface {
 	Enqueue(ctx context.Context, taskType string, t Task) error
 }
 
+// ReportExporter renders a report sheet for background export jobs.
+type ReportExporter interface {
+	ExportReport(ctx context.Context, tx pgx.Tx, params map[string]any, c Caller) (sheet.Sheet, error)
+}
+
 // Caller is what the requester was allowed to do when the job was created.
 // It is stored on the job; the worker applies it.
 type Caller struct {
-	CanSeeCost bool `json:"can_see_cost"`
-	CanApprove bool `json:"can_approve"`
+	CanSeeCost       bool        `json:"can_see_cost"`
+	CanApprove       bool        `json:"can_approve"`
+	RestrictBranches bool        `json:"restrict_branches,omitempty"`
+	BranchIDs        []uuid.UUID `json:"branch_ids,omitempty"`
 }
 
 type Service struct {
@@ -61,6 +69,7 @@ type Service struct {
 	catalog   *catalog.Service
 	customers *customers.Service
 	pricing   *pricing.Service
+	reports   ReportExporter
 	queue     Queue
 }
 
@@ -71,6 +80,9 @@ func NewService(tx *database.TxManager, f *files.Service, cat *catalog.Service, 
 
 // SetQueue replaces the queue (tests run tasks inline).
 func (s *Service) SetQueue(q Queue) { s.queue = q }
+
+// SetReportExporter wires the report runner into the export worker.
+func (s *Service) SetReportExporter(r ReportExporter) { s.reports = r }
 
 func tc(ctx context.Context) tenancy.Context { return rowops.Tenancy(ctx) }
 

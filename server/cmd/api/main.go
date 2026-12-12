@@ -35,6 +35,7 @@ import (
 	"github.com/nexusos/nexusos/server/internal/modules/org"
 	"github.com/nexusos/nexusos/server/internal/modules/pricing"
 	"github.com/nexusos/nexusos/server/internal/modules/receivables"
+	"github.com/nexusos/nexusos/server/internal/modules/reports"
 	"github.com/nexusos/nexusos/server/internal/modules/system"
 	"github.com/nexusos/nexusos/server/internal/modules/taxes"
 	"github.com/nexusos/nexusos/server/internal/modules/team"
@@ -133,6 +134,8 @@ func run() error {
 	pricingSvc := pricing.NewService(txm)
 	dataSvc := dataio.NewService(txm, filesSvc, catalogSvc, customersSvc, pricingSvc,
 		dataio.QueueFrom(jobs.AsynqEnqueuer{Client: queue}))
+	reportsSvc := reports.NewService(txm, dataSvc)
+	dataSvc.SetReportExporter(reportsSvc)
 	accessLoader := access.NewLoader(txm, rdb)
 	identitySvc := identity.NewService(identity.Deps{Tx: txm, Redis: rdb, Tokens: tokens, OTP: otp,
 		Jobs: jobs.AsynqEnqueuer{Client: queue}, Log: log, Policy: identity.DefaultPolicy(), Access: accessLoader})
@@ -172,6 +175,7 @@ func run() error {
 				middleware.Idempotency(pool, 24*time.Hour, log)),
 			receivables.NewHandler(receivables.NewService(txm), log, requirePerm),
 			finance.NewHandler(finance.NewService(txm, jobs.AsynqEnqueuer{Client: queue}), log, requirePerm),
+			reports.NewHandler(reportsSvc, log, requirePerm),
 		},
 	})
 
