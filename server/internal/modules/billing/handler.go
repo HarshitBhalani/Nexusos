@@ -60,6 +60,8 @@ func (h *Handler) Routes(r chi.Router) {
 	r.With(h.require(permissions.PaymentView)).Get("/payments", h.payments)
 	r.With(h.require(permissions.PaymentView)).Get("/payments/{id}", h.payment)
 	r.With(h.require(permissions.PaymentRecord), h.idempotent).Post("/payments", h.recordReceipt)
+
+	h.draftAndCancellationRoutes(r)
 }
 
 func (h *Handler) fail(w http.ResponseWriter, r *http.Request, err error) {

@@ -3,6 +3,7 @@ package billing
 import (
 	"context"
 	"errors"
+	"strings"
 	"time"
 
 	"github.com/google/uuid"
@@ -21,6 +22,7 @@ type Invoice struct {
 	DocKind             string     `json:"doc_kind"`
 	Channel             string     `json:"channel"`
 	Number              *string    `json:"number"`
+	DraftRef            string     `json:"draft_ref"`
 	Status              string     `json:"status"`
 	BusinessEntityID    uuid.UUID  `json:"business_entity_id"`
 	Branch              BranchRef  `json:"branch"`
@@ -47,6 +49,8 @@ type Invoice struct {
 	EarlyReason         string     `json:"early_reason"`
 	PaymentStatus       string     `json:"payment_status"`
 	Notes               string     `json:"notes"`
+	DiscardedAt         *time.Time `json:"discarded_at,omitempty"`
+	DiscardReason       string     `json:"discard_reason,omitempty"`
 	CreatedBy           Ref        `json:"created_by"`
 	FinalisedAt         *time.Time `json:"finalised_at"`
 	CreatedAt           time.Time  `json:"created_at"`
@@ -89,7 +93,7 @@ const invoiceSelect = `SELECT i.id, i.doc_kind, i.channel, i.number, i.status, i
 	i.declaration, i.pricing_tax_mode, i.subtotal::text, i.cgst_total::text, i.sgst_total::text, i.igst_total::text,
 	i.cess_total::text, i.tax_total::text, i.round_off::text, i.grand_total::text, i.amount_paid::text, i.payment_status,
 	i.notes, u.id, u.name, i.finalised_at, i.created_at, i.version, i.discount_total::text, i.amount_credited::text,
-	i.pos_session_id, i.counter_status, i.is_early, i.early_reason
+	i.pos_session_id, i.counter_status, i.is_early, i.early_reason, i.discarded_at, i.discard_reason
 	FROM invoices i
 	JOIN branches b ON b.id = i.branch_id
 	JOIN users u ON u.id = i.created_by
@@ -111,10 +115,11 @@ func scanInvoice(row pgx.Row) (Invoice, error) {
 		&invDate, &due, &v.SupplierGSTIN, &v.SupplierState, &v.PlaceOfSupplyState, &v.InterState, &v.TaxRuleVersion,
 		&v.TaxValidationStatus, &v.Declaration, &v.PricingTaxMode, &sub, &cg, &sg, &ig, &ce, &tax, &ro, &total, &paid,
 		&v.PaymentStatus, &v.Notes, &v.CreatedBy.ID, &v.CreatedBy.Name, &v.FinalisedAt, &v.CreatedAt, &v.Version,
-		&disc, &credited, &v.PosSessionID, &v.CounterStatus, &v.IsEarly, &v.EarlyReason)
+		&disc, &credited, &v.PosSessionID, &v.CounterStatus, &v.IsEarly, &v.EarlyReason, &v.DiscardedAt, &v.DiscardReason)
 	if err != nil {
 		return v, err
 	}
+	v.DraftRef = draftRef(v.ID)
 	if custID != nil {
 		v.Customer = &Ref{ID: *custID, Name: *custName}
 	}
@@ -128,6 +133,11 @@ func scanInvoice(row pgx.Row) (Invoice, error) {
 }
 
 func errInvoiceNotFound() error { return apperr.NotFound("Invoice not found.") }
+
+func draftRef(id uuid.UUID) string {
+	s := strings.ReplaceAll(id.String(), "-", "")
+	return "DRAFT-" + strings.ToUpper(s[len(s)-6:])
+}
 
 func loadInvoice(ctx context.Context, tx pgx.Tx, id uuid.UUID) (InvoiceDetail, error) {
 	var d InvoiceDetail
