@@ -28,6 +28,7 @@ import (
 	"github.com/nexusos/nexusos/server/internal/modules/customers"
 	"github.com/nexusos/nexusos/server/internal/modules/dataio"
 	"github.com/nexusos/nexusos/server/internal/modules/files"
+	"github.com/nexusos/nexusos/server/internal/modules/finance"
 	"github.com/nexusos/nexusos/server/internal/modules/identity"
 	"github.com/nexusos/nexusos/server/internal/modules/inventory"
 	"github.com/nexusos/nexusos/server/internal/modules/onboarding"
@@ -88,13 +89,14 @@ func (o *outbox) count(to, tpl string) int {
 }
 
 type app struct {
-	srv    *httptest.Server
-	mail   *outbox
-	rdb    *redis.Client
-	loader *access.Loader
-	appDB  *database.TxManager
-	data   *dataio.Service
-	store  *storage.Local
+	srv     *httptest.Server
+	mail    *outbox
+	rdb     *redis.Client
+	loader  *access.Loader
+	appDB   *database.TxManager
+	data    *dataio.Service
+	finance *finance.Service
+	store   *storage.Local
 }
 
 // relaxedPolicy keeps the security behaviour but lifts per-IP limits that
@@ -160,6 +162,7 @@ func newApp(t *testing.T, policy identity.Policy) *app {
 	requirePerm := func(key string) func(http.Handler) http.Handler { return middleware.RequirePermission(key, log) }
 	taxesSvc := taxes.NewService(txm, false)
 	billingSvc := billing.NewService(txm, taxesSvc, pricingSvc)
+	finSvc := finance.NewService(txm, nil)
 	router := httpserver.NewRouter(httpserver.Deps{
 		Log: log, RequestTimeout: 10 * time.Second, System: sys,
 		AllowedOrigins: []string{"http://localhost:5173"},
@@ -186,11 +189,12 @@ func newApp(t *testing.T, policy identity.Policy) *app {
 			orders.NewHandler(orders.NewService(txm, billingSvc), log, requirePerm,
 				middleware.Idempotency(db, 24*time.Hour, log)),
 			receivables.NewHandler(receivables.NewService(txm), log, requirePerm),
+			finance.NewHandler(finSvc, log, requirePerm),
 		},
 	})
 	srv := httptest.NewServer(router)
 	t.Cleanup(srv.Close)
-	return &app{srv: srv, mail: mail, rdb: rdb, loader: loader, appDB: txm, data: dataSvc, store: store}
+	return &app{srv: srv, mail: mail, rdb: rdb, loader: loader, appDB: txm, data: dataSvc, finance: finSvc, store: store}
 }
 
 type resp struct {
