@@ -1,6 +1,9 @@
+import { PlusOutlined } from '@ant-design/icons';
 import { keepPreviousData, useQuery } from '@tanstack/react-query';
-import { Card, Checkbox, Empty, Typography } from 'antd';
+import { Button, Card, Checkbox, Empty, Typography } from 'antd';
 import dayjs from 'dayjs';
+import { useState } from 'react';
+import { Can } from '@/components/access/Can';
 import { NxPageHeader } from '@/components/common/NxPageHeader';
 import { NxStatusBadge } from '@/components/common/NxStatusBadge';
 import { FilterSelect } from '@/components/tables/NxFilterBar';
@@ -10,8 +13,9 @@ import { useListState } from '@/components/tables/useListState';
 import { formatDate } from '@/utils/dates';
 import { isZero } from '@/utils/decimal';
 import { formatMoney } from '@/utils/money';
-import { billingApi, billingKeys, type Invoice } from '../api/billingApi';
+import { BILLING_PERM, billingApi, billingKeys, type Invoice } from '../api/billingApi';
 import { DocLink } from '../components/DocLinks';
+import { DraftInvoiceModal } from '../components/DraftInvoiceModal';
 import { BranchFilter, DateRangeFilter, LinkedFilterTag } from '../components/filters';
 import {
   CHANNEL_LABELS,
@@ -27,6 +31,7 @@ const INVOICE_LIST: ListSpec = {
     'branch_id',
     'customer_id',
     'pos_session_id',
+    'status',
     'payment_status',
     'channel',
     'overdue',
@@ -44,6 +49,7 @@ const toOptions = (map: Readonly<Record<string, string | { label: string }>>) =>
 
 export function InvoicesPage() {
   const list = useListState(INVOICE_LIST);
+  const [draftOpen, setDraftOpen] = useState(false);
   const invoices = useQuery({
     queryKey: billingKeys.invoices(list.apiParams),
     queryFn: () => billingApi.invoices(list.apiParams),
@@ -60,7 +66,7 @@ export function InvoicesPage() {
       hideable: false,
       render: (i) => (
         <DocLink type="invoice" id={i.id}>
-          {i.number ?? 'Draft'}
+          {i.number ?? i.draft_ref ?? 'Draft'}
         </DocLink>
       ),
     },
@@ -126,6 +132,19 @@ export function InvoicesPage() {
       <NxPageHeader
         title="Invoices"
         description="Every sale, from the till and bulk counters, with what is still due."
+        actions={
+          <Can permission={BILLING_PERM.invoiceManage}>
+            <Button
+              type="primary"
+              icon={<PlusOutlined />}
+              onClick={() => {
+                setDraftOpen(true);
+              }}
+            >
+              New draft invoice
+            </Button>
+          </Can>
+        }
       />
       <Card>
         <NxDataTable<Invoice>
@@ -150,6 +169,13 @@ export function InvoicesPage() {
               />
               <LinkedFilterTag list={list} name="pos_session_id" label="Till session: selected" />
               <BranchFilter list={list} />
+              <FilterSelect
+                list={list}
+                name="status"
+                label="Status"
+                multiple
+                options={toOptions(INVOICE_STATUS)}
+              />
               <FilterSelect
                 list={list}
                 name="payment_status"
@@ -177,6 +203,14 @@ export function InvoicesPage() {
           }
         />
       </Card>
+      {draftOpen && (
+        <DraftInvoiceModal
+          open={draftOpen}
+          onClose={() => {
+            setDraftOpen(false);
+          }}
+        />
+      )}
     </>
   );
 }

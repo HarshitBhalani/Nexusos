@@ -1,14 +1,39 @@
-import { DollarOutlined, PrinterOutlined, RollbackOutlined } from '@ant-design/icons';
-import { useQuery } from '@tanstack/react-query';
-import { Alert, Button, Card, Descriptions, Flex, Skeleton, Table, Typography } from 'antd';
-import dayjs from 'dayjs';
+import {
+  CheckOutlined,
+  CloseCircleOutlined,
+  DeleteOutlined,
+  DollarOutlined,
+  EditOutlined,
+  PrinterOutlined,
+  RollbackOutlined,
+} from '@ant-design/icons';
+import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
+import {
+  Alert,
+  App,
+  Button,
+  Card,
+  Checkbox,
+  DatePicker,
+  Descriptions,
+  Flex,
+  Form,
+  Input,
+  Modal,
+  Skeleton,
+  Table,
+  Typography,
+} from 'antd';
+import dayjs, { type Dayjs } from 'dayjs';
 import { useState } from 'react';
 import { Link, useNavigate, useParams } from 'react-router';
 import { NxPageHeader } from '@/components/common/NxPageHeader';
 import { NxStatusBadge } from '@/components/common/NxStatusBadge';
 import { ApiErrorState } from '@/components/feedback/ApiErrorState';
+import { describeFormError } from '@/components/forms/formErrors';
 import { usePermissionIn } from '@/hooks/usePermission';
 import { useWorkspacePath } from '@/hooks/useWorkspaceParams';
+import { FormAlert } from '@/modules/auth/components/FormAlert';
 import { PaperSelect, PrintArea } from '@/modules/pos/components/Receipt';
 import { ReturnModal } from '@/modules/pos/components/ReturnModal';
 import { usePaper } from '@/modules/pos/model/paper';
@@ -80,6 +105,171 @@ function Totals({ inv }: { inv: InvoiceDetail }) {
   );
 }
 
+type InvoiceModal = 'edit' | 'finalise' | 'discard' | 'cancel' | null;
+
+function DraftAndCancelModals({
+  inv,
+  mode,
+  canOverrideCredit,
+  onClose,
+}: {
+  inv: InvoiceDetail;
+  mode: Exclude<InvoiceModal, null>;
+  canOverrideCredit: boolean;
+  onClose: () => void;
+}) {
+  const queryClient = useQueryClient();
+  const navigate = useNavigate();
+  const to = useWorkspacePath();
+  const { message } = App.useApp();
+  const [finKey] = useState(() => crypto.randomUUID());
+  const [dueDate, setDueDate] = useState<Dayjs | null>(() =>
+    inv.due_date === null ? null : dayjs(inv.due_date),
+  );
+  const [notes, setNotes] = useState(inv.notes);
+  const [overrideCredit, setOverrideCredit] = useState(false);
+  const [reason, setReason] = useState('');
+
+  const mut = useMutation({
+    mutationFn: async () => {
+      if (mode === 'edit') {
+        return billingApi.updateDraftInvoice(inv.id, {
+          version: inv.version,
+          due_date: dueDate === null ? null : dueDate.format('YYYY-MM-DD'),
+          notes: notes.trim(),
+        });
+      }
+      if (mode === 'finalise') {
+        return billingApi.finaliseInvoice(
+          inv.id,
+          { version: inv.version, override_credit_limit: overrideCredit },
+          finKey,
+        );
+      }
+      if (mode === 'discard') {
+        return billingApi.discardInvoice(inv.id, { version: inv.version, reason: reason.trim() });
+      }
+      return billingApi.requestCancellation(inv.id, {
+        version: inv.version,
+        reason: reason.trim(),
+      });
+    },
+    onSuccess: async (res) => {
+      await queryClient.invalidateQueries({ queryKey: billingKeys.all });
+      if (mode === 'cancel') {
+        const c = res as { status: string };
+        void message.success(
+          c.status === 'review_required'
+            ? 'Cancellation requested — queued for supply review.'
+            : 'Cancellation requested — ready for approval.',
+        );
+        onClose();
+        void navigate(to('billing/cancellations'));
+        return;
+      }
+      const msgs = {
+        edit: 'Draft updated.',
+        finalise: 'Invoice finalised and posted to receivables.',
+        discard: 'Draft discarded and order quantities released.',
+      };
+      void message.success(msgs[mode]);
+      onClose();
+    },
+  });
+
+  const titles = {
+    edit: 'Edit draft invoice',
+    finalise: 'Finalise invoice',
+    discard: 'Discard draft invoice',
+    cancel: `Request cancellation · ${inv.number ?? ''}`,
+  };
+
+  return (
+    <Modal
+      open
+      title={titles[mode]}
+      onCancel={onClose}
+      okText={
+        mode === 'edit'
+          ? 'Save changes'
+          : mode === 'finalise'
+            ? 'Finalise invoice'
+            : mode === 'discard'
+              ? 'Discard draft'
+              : 'Request cancellation'
+      }
+      okButtonProps={{
+        danger: mode === 'discard' || mode === 'cancel',
+        loading: mut.isPending,
+        disabled: (mode === 'discard' || mode === 'cancel') && reason.trim() === '',
+      }}
+      onOk={() => {
+        mut.mutate();
+      }}
+    >
+      <Form layout="vertical">
+        <FormAlert message={describeFormError(mut.error)} />
+        {mode === 'edit' && (
+          <>
+            <Form.Item label="Due date">
+              <DatePicker
+                format="D MMM YYYY"
+                style={{ width: '100%' }}
+                value={dueDate}
+                onChange={(d) => {
+                  setDueDate(d);
+                }}
+              />
+            </Form.Item>
+            <Form.Item label="Notes">
+              <Input.TextArea
+                rows={3}
+                maxLength={2000}
+                value={notes}
+                onChange={(e) => {
+                  setNotes(e.target.value);
+                }}
+              />
+            </Form.Item>
+          </>
+        )}
+        {mode === 'finalise' && (
+          <Flex vertical gap={12}>
+            <Alert
+              type="info"
+              showIcon
+              title={`Assigns an invoice number, checks credit terms, and posts ${formatMoney(inv.grand_total)} to ${customerOf(inv)}.`}
+            />
+            {canOverrideCredit && (
+              <Checkbox
+                checked={overrideCredit}
+                onChange={(e) => {
+                  setOverrideCredit(e.target.checked);
+                }}
+              >
+                Override customer credit limit if exceeded
+              </Checkbox>
+            )}
+          </Flex>
+        )}
+        {(mode === 'discard' || mode === 'cancel') && (
+          <Form.Item label={mode === 'discard' ? 'Discard reason' : 'Cancellation reason'} required>
+            <Input.TextArea
+              rows={3}
+              maxLength={500}
+              placeholder="Explain why (stored in audit log)"
+              value={reason}
+              onChange={(e) => {
+                setReason(e.target.value);
+              }}
+            />
+          </Form.Item>
+        )}
+      </Form>
+    </Modal>
+  );
+}
+
 export function InvoiceDetailPage() {
   const { invoiceId = '' } = useParams();
   const navigate = useNavigate();
@@ -87,6 +277,7 @@ export function InvoiceDetailPage() {
   const can = usePermissionIn();
   const [paper, setPaper] = usePaper();
   const [returning, setReturning] = useState(false);
+  const [modal, setModal] = useState<InvoiceModal>(null);
   const invoice = useQuery({
     queryKey: billingKeys.invoice(invoiceId),
     queryFn: () => billingApi.invoice(invoiceId),
@@ -100,8 +291,15 @@ export function InvoiceDetailPage() {
   }
   const inv = invoice.data;
   const issued = inv.status === 'finalised';
+  const isDraft = inv.status === 'draft';
   const payment = labelOf(PAYMENT_STATUS, inv.payment_status);
   const status = labelOf(INVOICE_STATUS, inv.status);
+  const canManageDraft = isDraft && can(BILLING_PERM.invoiceManage, inv.branch.id);
+  const canCancelInvoice =
+    issued &&
+    isZero(inv.amount_paid) &&
+    isZero(inv.amount_credited) &&
+    can(BILLING_PERM.invoiceCancel, inv.branch.id);
   const canReturn =
     issued &&
     can(BILLING_PERM.creditNote, inv.branch.id) &&
@@ -116,7 +314,7 @@ export function InvoiceDetailPage() {
   return (
     <>
       <NxPageHeader
-        title={`${DOC_KIND_LABELS[inv.doc_kind] ?? 'Invoice'} ${inv.number ?? '(draft)'}`}
+        title={`${DOC_KIND_LABELS[inv.doc_kind] ?? 'Invoice'} ${inv.number ?? inv.draft_ref ?? '(draft)'}`}
         extra={
           <>
             <NxStatusBadge label={status.label} tone={status.tone} />
@@ -126,6 +324,36 @@ export function InvoiceDetailPage() {
         description={`${customerOf(inv)} · ${formatDate(inv.invoice_date)} · ${inv.branch.name}`}
         actions={
           <>
+            {canManageDraft && (
+              <>
+                <Button
+                  type="primary"
+                  icon={<CheckOutlined />}
+                  onClick={() => {
+                    setModal('finalise');
+                  }}
+                >
+                  Finalise
+                </Button>
+                <Button
+                  icon={<EditOutlined />}
+                  onClick={() => {
+                    setModal('edit');
+                  }}
+                >
+                  Edit draft
+                </Button>
+                <Button
+                  danger
+                  icon={<DeleteOutlined />}
+                  onClick={() => {
+                    setModal('discard');
+                  }}
+                >
+                  Discard
+                </Button>
+              </>
+            )}
             {canReceive && inv.customer !== null && (
               <Button
                 type="primary"
@@ -157,6 +385,17 @@ export function InvoiceDetailPage() {
                 Return items
               </Button>
             )}
+            {canCancelInvoice && (
+              <Button
+                danger
+                icon={<CloseCircleOutlined />}
+                onClick={() => {
+                  setModal('cancel');
+                }}
+              >
+                Cancel invoice
+              </Button>
+            )}
             {issued && (
               <>
                 <PaperSelect value={paper} onChange={setPaper} />
@@ -179,6 +418,22 @@ export function InvoiceDetailPage() {
           showIcon
           style={{ marginBottom: 16 }}
           title={`Overdue: ${formatMoney(inv.amount_due)} was due by ${formatDate(inv.due_date)}.`}
+        />
+      )}
+      {isDraft && (
+        <Alert
+          type="info"
+          showIcon
+          style={{ marginBottom: 16 }}
+          title="Draft invoice — no official invoice number has been assigned and receivables remain unaffected until finalised."
+        />
+      )}
+      {inv.status === 'discarded' && (
+        <Alert
+          type="warning"
+          showIcon
+          style={{ marginBottom: 16 }}
+          title={`Discarded ${inv.discarded_at ? formatDateTime(inv.discarded_at) : ''}${inv.discard_reason ? `: ${inv.discard_reason}` : ''}`}
         />
       )}
       <Card title="Details" style={{ marginBottom: 16 }}>
@@ -372,6 +627,16 @@ export function InvoiceDetailPage() {
           invoice={inv}
           onClose={() => {
             setReturning(false);
+          }}
+        />
+      )}
+      {modal !== null && (
+        <DraftAndCancelModals
+          inv={inv}
+          mode={modal}
+          canOverrideCredit={can(BILLING_PERM.creditOverride, inv.branch.id)}
+          onClose={() => {
+            setModal(null);
           }}
         />
       )}
