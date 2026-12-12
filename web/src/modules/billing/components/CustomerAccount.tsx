@@ -122,7 +122,31 @@ function Summary({ customerId, customerName }: { customerId: string; customerNam
           </Descriptions.Item>
         )}
       </Descriptions>
+      <CustomerAgeingStrip customerId={customerId} />
     </Flex>
+  );
+}
+
+function CustomerAgeingStrip({ customerId }: { customerId: string }) {
+  const ageing = useQuery({
+    queryKey: billingKeys.customerAgeing(customerId, {}),
+    queryFn: () => billingApi.customerAgeing(customerId),
+  });
+  const s = ageing.data?.summary;
+  if (s === undefined || s.invoice_count === 0) {
+    return null;
+  }
+  return (
+    <Descriptions size="small" column={{ xs: 2, sm: 3, lg: 6 }} title="Ageing breakdown">
+      <Descriptions.Item label="Current">{formatMoney(s.current)}</Descriptions.Item>
+      <Descriptions.Item label="1–30d">{formatMoney(s.days_1_30)}</Descriptions.Item>
+      <Descriptions.Item label="31–60d">{formatMoney(s.days_31_60)}</Descriptions.Item>
+      <Descriptions.Item label="61–90d">{formatMoney(s.days_61_90)}</Descriptions.Item>
+      <Descriptions.Item label="90+d">{formatMoney(s.days_90_plus)}</Descriptions.Item>
+      <Descriptions.Item label="Unallocated">
+        {formatMoney(s.unallocated_payments)}
+      </Descriptions.Item>
+    </Descriptions>
   );
 }
 

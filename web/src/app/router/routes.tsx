@@ -55,14 +55,17 @@ import {
 } from '@/modules/orders';
 import { CounterBoardPage, PosPage, SalesPage } from '@/modules/pos';
 import {
+  AgeingPage,
   CreditNoteDetailPage,
   CreditNotesPage,
+  InvoiceCancellationsPage,
   InvoiceDetailPage,
   InvoicesPage,
   PaymentDetailPage,
   PaymentModesPage,
   PaymentsPage,
   RecordPaymentPage,
+  RefundsPage,
   TillSessionsPage,
 } from '@/modules/billing';
 import { TeamPage } from '@/modules/team';
@@ -217,10 +220,13 @@ const billingRoutes: RouteObject[] = [
       page('invoices', InvoicesPage, 'Invoices', INVOICE_VIEW, [
         page(':invoiceId', InvoiceDetailPage, 'Invoice', INVOICE_VIEW),
       ]),
+      page('cancellations', InvoiceCancellationsPage, 'Cancellations', INVOICE_VIEW),
       page('payments', PaymentsPage, 'Payments', PAYMENT_VIEW, [
         page('new', RecordPaymentPage, 'Record payment', 'billing.payment.record'),
         page(':paymentId', PaymentDetailPage, 'Payment', PAYMENT_VIEW),
       ]),
+      page('refunds', RefundsPage, 'Refunds', PAYMENT_VIEW),
+      page('ageing', AgeingPage, 'AR ageing', 'receivables.ledger.view'),
       page('credit-notes', CreditNotesPage, 'Credit notes', INVOICE_VIEW, [
         page(':creditNoteId', CreditNoteDetailPage, 'Credit note', INVOICE_VIEW),
       ]),

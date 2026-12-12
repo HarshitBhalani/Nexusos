@@ -215,10 +215,28 @@ const BILLING: NavItem = {
       permission: 'billing.invoice.view',
     },
     {
+      key: 'billing/cancellations',
+      label: 'Cancellations',
+      path: 'billing/cancellations',
+      permission: 'billing.invoice.view',
+    },
+    {
       key: 'billing/payments',
       label: 'Payments',
       path: 'billing/payments',
       permission: 'billing.payment.view',
+    },
+    {
+      key: 'billing/refunds',
+      label: 'Refunds',
+      path: 'billing/refunds',
+      permission: 'billing.payment.view',
+    },
+    {
+      key: 'billing/ageing',
+      label: 'AR ageing',
+      path: 'billing/ageing',
+      permission: 'receivables.ledger.view',
     },
     {
       key: 'billing/credit-notes',
