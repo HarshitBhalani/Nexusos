@@ -68,6 +68,8 @@ import {
   RefundsPage,
   TillSessionsPage,
 } from '@/modules/billing';
+import { FinancialYearDetailPage, FinancialYearsPage } from '@/modules/finance';
+import { ReportViewerPage, ReportsPage } from '@/modules/reports';
 import { TeamPage } from '@/modules/team';
 import { ErrorCodePage, NotFoundPage } from '@/modules/errors/pages/ErrorCodePage';
 import { BranchesPage } from '@/modules/settings/pages/BranchesPage';
@@ -236,6 +238,25 @@ const billingRoutes: RouteObject[] = [
   },
 ];
 
+const financeRoutes: RouteObject[] = [
+  {
+    path: 'finance',
+    handle: { breadcrumb: 'Accounting', workspace: true } satisfies RouteHandle,
+    children: [
+      { index: true, element: <Navigate to="financial-years" replace /> },
+      page('financial-years', FinancialYearsPage, 'Financial years', 'finance.fy.view', [
+        page(':fyId', FinancialYearDetailPage, 'Financial year', 'finance.fy.view'),
+      ]),
+    ],
+  },
+];
+
+const reportRoutes: RouteObject[] = [
+  page('reports', ReportsPage, 'Reports', undefined, [
+    page(':reportKey', ReportViewerPage, 'Report'),
+  ]),
+];
+
 const orderRoutes: RouteObject[] = [
   page('orders', OrdersPage, 'Orders', 'orders.order.view', [
     page('new', OrderFormPage, 'New order', 'orders.order.manage'),
@@ -346,6 +367,8 @@ export const appRoutes: RouteObject[] = [
                       ...inventoryRoutes,
                       ...posRoutes,
                       ...billingRoutes,
+                      ...financeRoutes,
+                      ...reportRoutes,
                       ...orderRoutes,
                       {
                         path: 'settings',
