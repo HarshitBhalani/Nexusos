@@ -37,6 +37,7 @@ import (
 	"github.com/nexusos/nexusos/server/internal/modules/pricing"
 	"github.com/nexusos/nexusos/server/internal/modules/receivables"
 	"github.com/nexusos/nexusos/server/internal/modules/reports"
+	"github.com/nexusos/nexusos/server/internal/modules/search"
 	"github.com/nexusos/nexusos/server/internal/modules/system"
 	"github.com/nexusos/nexusos/server/internal/modules/taxes"
 	"github.com/nexusos/nexusos/server/internal/modules/team"
@@ -180,6 +181,7 @@ func run() error {
 			finance.NewHandler(finance.NewService(txm, jobs.AsynqEnqueuer{Client: queue}), log, requirePerm),
 			reports.NewHandler(reportsSvc, log, requirePerm),
 			notifications.NewHandler(notifSvc, log),
+			search.NewHandler(search.NewService(txm), log),
 		},
 	})
 
