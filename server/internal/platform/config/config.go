@@ -44,6 +44,7 @@ type Config struct {
 	Auth    Auth
 	Mail    Mail
 	Storage Storage
+	FCM     FCM
 
 	// TenantDatabaseURL is a login role in nexus_app, used by the worker for
 	// tenant jobs (imports, exports) so they run under RLS exactly like the
@@ -80,6 +81,13 @@ type Mail struct {
 	SMTPPort     int
 	SMTPUsername string
 	SMTPPassword string
+}
+
+// FCM configures Firebase Cloud Messaging HTTP v1 push delivery (optional).
+type FCM struct {
+	ProjectID   string
+	AccessToken string
+	Endpoint    string
 }
 
 // IsProduction reports whether strict production rules apply.
@@ -193,6 +201,11 @@ func load(lookup func(string) (string, bool)) (Config, error) {
 	cfg.Auth, errs = loadAuth(get, duration, cfg, errs)
 	cfg.Mail, errs = loadMail(get, cfg, errs)
 	cfg.Storage, errs = loadStorage(get, cfg, errs)
+	cfg.FCM = FCM{
+		ProjectID:   get("FCM_PROJECT_ID", ""),
+		AccessToken: get("FCM_ACCESS_TOKEN", ""),
+		Endpoint:    get("FCM_ENDPOINT", ""),
+	}
 	cfg.TenantDatabaseURL = get("TENANT_DATABASE_URL", "")
 
 	if cfg.IsProduction() && cfg.LogFormat != "json" {

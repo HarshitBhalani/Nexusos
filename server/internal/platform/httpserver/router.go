@@ -52,7 +52,7 @@ func NewRouter(d Deps) http.Handler {
 	r.Use(cors.Handler(cors.Options{
 		AllowedOrigins:   d.AllowedOrigins,
 		AllowedMethods:   []string{http.MethodGet, http.MethodPost, http.MethodPut, http.MethodPatch, http.MethodDelete},
-		AllowedHeaders:   []string{"Authorization", "Content-Type", "X-Request-ID", "X-Branch-ID", "Idempotency-Key", "If-Match", "X-Requested-With"},
+		AllowedHeaders:   []string{"Authorization", "Content-Type", "X-Request-ID", "X-Branch-ID", "Idempotency-Key", "If-Match", "X-Requested-With", "Last-Event-ID"},
 		ExposedHeaders:   []string{"X-Request-ID", "ETag", "Retry-After", "Idempotent-Replayed"},
 		AllowCredentials: true,
 		MaxAge:           600,
@@ -68,15 +68,27 @@ func NewRouter(d Deps) http.Handler {
 	d.System.RegisterProbes(r)
 
 	r.Route("/api/v1", func(root chi.Router) {
-		root.Use(middleware.Deadline(d.RequestTimeout))
-		// Signed-URL routes (files) bring their own limits instead of the JSON
-		// body cap, and authenticate by token rather than session.
+		// Signed-URL routes (files) bring their own limits and auth; SSE streams
+		// are long-lived, so neither wraps with the REST request deadline.
 		for _, m := range d.Tenant {
 			if p, ok := m.(PublicModule); ok {
 				p.PublicRoutes(root)
 			}
 		}
+		if d.Identity != nil {
+			authn := middleware.Authenticate(d.Tokens, d.Revoked, d.Log)
+			tenant := middleware.RequireTenant(d.Access, d.Log)
+			root.Group(func(stream chi.Router) {
+				stream.Use(authn, tenant)
+				for _, m := range d.Tenant {
+					if sm, ok := m.(StreamModule); ok {
+						sm.StreamRoutes(stream)
+					}
+				}
+			})
+		}
 		root.Group(func(api1 chi.Router) {
+			api1.Use(middleware.Deadline(d.RequestTimeout))
 			api1.Use(middleware.BodyLimit(maxJSONBody))
 			api1.Get("/openapi.yaml", serveOpenAPI)
 			d.System.RegisterAPI(api1)
@@ -119,4 +131,10 @@ type TenantModule interface {
 // (signed URLs). They are mounted without the JSON body limit.
 type PublicModule interface {
 	PublicRoutes(r chi.Router)
+}
+
+// StreamModule is a TenantModule serving authenticated long-lived streams (SSE)
+// without per-request deadline timeouts.
+type StreamModule interface {
+	StreamRoutes(r chi.Router)
 }

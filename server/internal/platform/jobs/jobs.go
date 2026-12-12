@@ -23,6 +23,8 @@ const (
 	TypeQuotationsExpiry = "quotations:expiry"
 	// TypeFinanceFYClose executes financial year closing and computes carry-forward summary.
 	TypeFinanceFYClose = "finance:fy_close"
+	// TypeOutboxDispatch delivers pending outbox_events as notifications and SSE events.
+	TypeOutboxDispatch = "events:outbox_dispatch"
 )
 
 // Queues (doc 02 §6).
