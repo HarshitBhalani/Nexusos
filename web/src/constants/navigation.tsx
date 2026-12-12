@@ -259,6 +259,18 @@ const ORDERS: NavItem = {
       path: 'orders/new',
       permission: 'orders.order.manage',
     },
+    {
+      key: 'quotations',
+      label: 'Quotations',
+      path: 'quotations',
+      permission: 'orders.quotation.view',
+    },
+    {
+      key: 'transfers',
+      label: 'Transfers',
+      path: 'transfers',
+      permission: 'orders.order.view',
+    },
   ],
 };
 

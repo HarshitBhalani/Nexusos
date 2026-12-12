@@ -1,3 +1,5 @@
+import { QUOTATION_STATUSES, type Quotation, type QuotationStatus } from '../api/quotationsApi';
+import { TRANSFER_STATUSES, type TransferStatus } from '../api/transfersApi';
 import {
   ORDER_STATUSES,
   type DeductionPoint,
@@ -70,6 +72,43 @@ export const ORDER_STATUS_OPTIONS = ORDER_STATUSES.map((value) => ({
   value,
   label: ORDER_STATUS_META[value].label,
 }));
+
+export const QUOTATION_STATUS_META: Readonly<
+  Record<QuotationStatus, { label: string; tone: Tone }>
+> = {
+  draft: { label: 'Draft', tone: 'neutral' },
+  sent: { label: 'Sent', tone: 'info' },
+  approved: { label: 'Approved', tone: 'success' },
+  rejected: { label: 'Rejected', tone: 'danger' },
+  expired: { label: 'Expired', tone: 'warning' },
+  converted: { label: 'Converted', tone: 'success' },
+};
+
+export const QUOTATION_STATUS_OPTIONS = QUOTATION_STATUSES.map((value) => ({
+  value,
+  label: QUOTATION_STATUS_META[value].label,
+}));
+
+export const TRANSFER_STATUS_META: Readonly<Record<TransferStatus, { label: string; tone: Tone }>> =
+  {
+    requested: { label: 'Pending', tone: 'warning' },
+    accepted: { label: 'Accepted', tone: 'success' },
+    rejected: { label: 'Rejected', tone: 'danger' },
+    cancelled: { label: 'Cancelled', tone: 'neutral' },
+  };
+
+export const TRANSFER_STATUS_OPTIONS = TRANSFER_STATUSES.map((value) => ({
+  value,
+  label: TRANSFER_STATUS_META[value].label,
+}));
+
+export function quotationLabel(q: Pick<Quotation, 'number' | 'draft_ref'>): string {
+  return q.number ?? q.draft_ref;
+}
+
+export function quotationCustomerName(q: Pick<Quotation, 'customer' | 'customer_name'>): string {
+  return orderCustomerName(q);
+}
 
 export function orderLabel(o: Pick<Order, 'number' | 'draft_ref'>): string {
   return o.number ?? o.draft_ref;

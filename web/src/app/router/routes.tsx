@@ -36,7 +36,16 @@ import {
   StockPage,
 } from '@/modules/inventory';
 import { OnboardingPage } from '@/modules/onboarding';
-import { OrderDetailPage, OrderFormPage, OrderTypesPage, OrdersPage } from '@/modules/orders';
+import {
+  OrderDetailPage,
+  OrderFormPage,
+  OrderTypesPage,
+  OrdersPage,
+  QuotationDetailPage,
+  QuotationFormPage,
+  QuotationsPage,
+  TransfersPage,
+} from '@/modules/orders';
 import { CounterBoardPage, PosPage, SalesPage } from '@/modules/pos';
 import {
   CreditNoteDetailPage,
@@ -221,6 +230,13 @@ const orderRoutes: RouteObject[] = [
       page('edit', OrderFormPage, 'Edit', 'orders.order.manage'),
     ]),
   ]),
+  page('quotations', QuotationsPage, 'Quotations', 'orders.quotation.view', [
+    page('new', QuotationFormPage, 'New quotation', 'orders.quotation.manage'),
+    page(':quotationId', QuotationDetailPage, 'Quotation', 'orders.quotation.view', [
+      page('edit', QuotationFormPage, 'Edit', 'orders.quotation.manage'),
+    ]),
+  ]),
+  page('transfers', TransfersPage, 'Order transfers', 'orders.order.view'),
 ];
 
 const SETTINGS_COMPONENTS: Readonly<Record<SettingsPageKey, ComponentType>> = {

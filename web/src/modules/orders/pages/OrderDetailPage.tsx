@@ -26,6 +26,7 @@ import { NxPageHeader } from '@/components/common/NxPageHeader';
 import { NxStatusBadge } from '@/components/common/NxStatusBadge';
 import { ApiErrorState } from '@/components/feedback/ApiErrorState';
 import { FullPageLoader } from '@/components/feedback/FullPageLoader';
+import { useMyBranches } from '@/hooks/useMyBranches';
 import { usePermission } from '@/hooks/usePermission';
 import { useWorkspacePath } from '@/hooks/useWorkspaceParams';
 import { billingApi, billingKeys } from '@/modules/billing/api/billingApi';
@@ -39,12 +40,14 @@ import {
   type Order,
   type OrderLine,
 } from '../api/ordersApi';
+import { transfersApi, transfersKeys, type OrderTransfer } from '../api/transfersApi';
 import { OrderStatusBadges, OrderTotalsCard } from '../components/OrderShared';
 import {
   ORDER_STATUS_META,
   orderCustomerName,
   orderLabel,
   PRICE_SOURCE_LABELS,
+  TRANSFER_STATUS_META,
 } from '../model/labels';
 
 export function OrderDetailPage() {
@@ -57,16 +60,19 @@ export function OrderDetailPage() {
   const canManage = usePermission('orders.order.manage');
   const canCancel = usePermission('orders.order.cancel');
   const canDispatch = usePermission('orders.order.dispatch');
+  const canTransfer = usePermission('orders.order.transfer');
   const canSetUncertain = usePermission('orders.supply_status.set_uncertain');
   const canCreditOverride = usePermission('billing.credit.override');
 
   const [cancelOpen, setCancelOpen] = useState(false);
   const [uncertainOpen, setUncertainOpen] = useState(false);
+  const [transferOpen, setTransferOpen] = useState(false);
   const [handoverOpen, setHandoverOpen] = useState(false);
   const [handoverKey, setHandoverKey] = useState(() => crypto.randomUUID());
   const [creditConfirmOpen, setCreditConfirmOpen] = useState<string | null>(null);
   const [cancelForm] = Form.useForm<{ reason: string }>();
   const [uncertainForm] = Form.useForm<{ reason: string }>();
+  const [transferForm] = Form.useForm<{ to_branch_id: string; reason: string }>();
   const [handoverForm] = Form.useForm<{
     payment_mode_id?: string;
     amount?: string;
@@ -80,6 +86,12 @@ export function OrderDetailPage() {
     queryFn: () => ordersApi.order(orderId),
     enabled: orderId !== '',
   });
+  const orderTransfersQuery = useQuery({
+    queryKey: transfersKeys.byOrder(orderId),
+    queryFn: () => transfersApi.orderTransfers(orderId),
+    enabled: orderId !== '',
+  });
+  const allBranches = useMyBranches(true);
   const typesQuery = useQuery({
     queryKey: ordersKeys.types(),
     queryFn: () => ordersApi.orderTypes(),
@@ -234,6 +246,30 @@ export function OrderDetailPage() {
     },
   });
 
+  const requestTransferMutation = useMutation({
+    mutationFn: async () => {
+      const o = orderQuery.data;
+      if (o === undefined) {
+        throw new Error('Order missing');
+      }
+      const vals = await transferForm.validateFields();
+      return transfersApi.requestTransfer(o.id, {
+        to_branch_id: vals.to_branch_id,
+        reason: vals.reason.trim(),
+        version: o.version,
+      });
+    },
+    onSuccess: async () => {
+      setTransferOpen(false);
+      transferForm.resetFields();
+      await qc.invalidateQueries({ queryKey: transfersKeys.all });
+      void message.success('Branch transfer requested.');
+    },
+    onError: (err) => {
+      void message.error(toApiError(err).message);
+    },
+  });
+
   if (orderQuery.isPending) {
     return <FullPageLoader label="Loading order" />;
   }
@@ -262,6 +298,18 @@ export function OrderDetailPage() {
     order.invoice_status === 'none' &&
     (order.status === 'draft' || open);
   const canHandover = canDispatch && open && oType !== undefined && !oType.requires_delivery;
+  const canRequestTransfer =
+    canTransfer &&
+    open &&
+    order.supply_status === 'not_supplied' &&
+    order.invoice_status === 'none';
+  const transferTargetOptions = (allBranches.data ?? [])
+    .filter((b) => b.id !== order.branch.id)
+    .map((b) => ({
+      value: b.id,
+      label: b.accessible ? b.name : `${b.name} (other branch)`,
+    }));
+  const orderTransfers: OrderTransfer[] = orderTransfersQuery.data ?? [];
 
   return (
     <>
@@ -339,6 +387,15 @@ export function OrderDetailPage() {
                 }}
               >
                 Flag uncertain
+              </Button>
+            )}
+            {canRequestTransfer && (
+              <Button
+                onClick={() => {
+                  setTransferOpen(true);
+                }}
+              >
+                Request transfer
               </Button>
             )}
             {cancellable && (
@@ -532,7 +589,7 @@ export function OrderDetailPage() {
           <Card title="Totals" style={{ marginBottom: 16 }}>
             <OrderTotalsCard totals={order} interState={order.inter_state} />
           </Card>
-          <Card title="Status history">
+          <Card title="Status history" style={{ marginBottom: 16 }}>
             <Timeline
               items={(order.history ?? []).map((h, i) => ({
                 key: String(i),
@@ -554,6 +611,31 @@ export function OrderDetailPage() {
               }))}
             />
           </Card>
+          {orderTransfers.length > 0 && (
+            <Card title="Branch transfers" extra={<Link to={to('transfers')}>View all</Link>}>
+              <Space orientation="vertical" style={{ width: '100%' }} size={8}>
+                {orderTransfers.map((tr) => {
+                  const tm = TRANSFER_STATUS_META[tr.status];
+                  return (
+                    <div key={tr.id}>
+                      <Space size={6}>
+                        <span>
+                          {tr.from_branch.name} → {tr.to_branch.name}
+                        </span>
+                        <NxStatusBadge label={tm.label} tone={tm.tone} />
+                      </Space>
+                      {tr.reason !== '' && <div style={{ fontSize: 12 }}>{tr.reason}</div>}
+                      {tr.decision_note !== '' && (
+                        <Typography.Text type="secondary" style={{ fontSize: 12 }}>
+                          Note: {tr.decision_note}
+                        </Typography.Text>
+                      )}
+                    </div>
+                  );
+                })}
+              </Space>
+            </Card>
+          )}
         </Col>
       </Row>
 
@@ -635,6 +717,35 @@ export function OrderDetailPage() {
               <Checkbox>Override credit limit if exceeded</Checkbox>
             </Form.Item>
           )}
+        </Form>
+      </Modal>
+
+      <Modal
+        title="Request branch transfer"
+        open={transferOpen}
+        onCancel={() => {
+          setTransferOpen(false);
+        }}
+        onOk={() => {
+          requestTransferMutation.mutate();
+        }}
+        confirmLoading={requestTransferMutation.isPending}
+      >
+        <Form form={transferForm} layout="vertical">
+          <Form.Item
+            label="Destination branch"
+            name="to_branch_id"
+            rules={[{ required: true, message: 'Choose a destination branch.' }]}
+          >
+            <Select aria-label="Destination branch" options={transferTargetOptions} />
+          </Form.Item>
+          <Form.Item
+            label="Reason"
+            name="reason"
+            rules={[{ required: true, message: 'Enter a transfer reason.' }]}
+          >
+            <Input.TextArea rows={3} maxLength={500} />
+          </Form.Item>
         </Form>
       </Modal>
     </>
