@@ -32,7 +32,9 @@ import { useWorkspacePath } from '@/hooks/useWorkspaceParams';
 import { billingApi, billingKeys } from '@/modules/billing/api/billingApi';
 import { ApiError, toApiError } from '@/services/api';
 import { formatDate, formatDateTime } from '@/utils/dates';
+import { cmp, sub } from '@/utils/decimal';
 import { formatMoney } from '@/utils/money';
+import { dispatchesApi, type DispatchLineInput } from '../api/dispatchesApi';
 import {
   ordersApi,
   ordersKeys,
@@ -61,18 +63,22 @@ export function OrderDetailPage() {
   const canCancel = usePermission('orders.order.cancel');
   const canDispatch = usePermission('orders.order.dispatch');
   const canTransfer = usePermission('orders.order.transfer');
+  const canEarlyInvoice = usePermission('billing.invoice.create_early');
   const canSetUncertain = usePermission('orders.supply_status.set_uncertain');
   const canCreditOverride = usePermission('billing.credit.override');
 
   const [cancelOpen, setCancelOpen] = useState(false);
   const [uncertainOpen, setUncertainOpen] = useState(false);
   const [transferOpen, setTransferOpen] = useState(false);
+  const [earlyOpen, setEarlyOpen] = useState(false);
+  const [earlyKey, setEarlyKey] = useState(() => crypto.randomUUID());
   const [handoverOpen, setHandoverOpen] = useState(false);
   const [handoverKey, setHandoverKey] = useState(() => crypto.randomUUID());
   const [creditConfirmOpen, setCreditConfirmOpen] = useState<string | null>(null);
   const [cancelForm] = Form.useForm<{ reason: string }>();
   const [uncertainForm] = Form.useForm<{ reason: string }>();
   const [transferForm] = Form.useForm<{ to_branch_id: string; reason: string }>();
+  const [earlyForm] = Form.useForm<{ reason: string; override_credit_limit?: boolean }>();
   const [handoverForm] = Form.useForm<{
     payment_mode_id?: string;
     amount?: string;
@@ -270,6 +276,45 @@ export function OrderDetailPage() {
     },
   });
 
+  const earlyInvoiceMutation = useMutation({
+    mutationFn: async () => {
+      const o = orderQuery.data;
+      if (o === undefined) throw new Error('Order missing');
+      const vals = await earlyForm.validateFields();
+      const lines: DispatchLineInput[] = [];
+      for (const l of o.lines ?? []) {
+        const rem = sub(l.qty, l.invoiced_qty);
+        if (cmp(rem, '0') > 0) {
+          lines.push({ order_id: o.id, order_item_id: l.id, qty: rem });
+        }
+      }
+      if (lines.length === 0) {
+        throw new Error('All lines on this order are already invoiced.');
+      }
+      return dispatchesApi.createEarlyInvoice(
+        {
+          branch_id: o.branch.id,
+          reason: vals.reason.trim(),
+          lines,
+          override_credit_limit: vals.override_credit_limit ?? false,
+        },
+        earlyKey,
+      );
+    },
+    onSuccess: async (inv) => {
+      setEarlyOpen(false);
+      earlyForm.resetFields();
+      await qc.invalidateQueries({ queryKey: ordersKeys.all });
+      await qc.invalidateQueries({ queryKey: billingKeys.all });
+      void message.success(`Early invoice ${inv.number ?? ''} created.`);
+      void navigate(to(`billing/invoices/${inv.id}`));
+    },
+    onError: (err) => {
+      setEarlyKey(crypto.randomUUID());
+      void message.error(toApiError(err).message);
+    },
+  });
+
   if (orderQuery.isPending) {
     return <FullPageLoader label="Loading order" />;
   }
@@ -396,6 +441,16 @@ export function OrderDetailPage() {
                 }}
               >
                 Request transfer
+              </Button>
+            )}
+            {canEarlyInvoice && open && order.invoice_status !== 'full' && (
+              <Button
+                onClick={() => {
+                  setEarlyKey(crypto.randomUUID());
+                  setEarlyOpen(true);
+                }}
+              >
+                Early invoice
               </Button>
             )}
             {cancellable && (
@@ -746,6 +801,33 @@ export function OrderDetailPage() {
           >
             <Input.TextArea rows={3} maxLength={500} />
           </Form.Item>
+        </Form>
+      </Modal>
+
+      <Modal
+        title="Issue early invoice (R9)"
+        open={earlyOpen}
+        onCancel={() => {
+          setEarlyOpen(false);
+        }}
+        onOk={() => {
+          earlyInvoiceMutation.mutate();
+        }}
+        confirmLoading={earlyInvoiceMutation.isPending}
+      >
+        <Form form={earlyForm} layout="vertical">
+          <Form.Item
+            label="Reason for issuing early (locks branch transfers)"
+            name="reason"
+            rules={[{ required: true, message: 'Enter a reason.' }]}
+          >
+            <Input.TextArea rows={3} maxLength={500} />
+          </Form.Item>
+          {canCreditOverride && (
+            <Form.Item name="override_credit_limit" valuePropName="checked">
+              <Checkbox>Override credit limit if exceeded</Checkbox>
+            </Form.Item>
+          )}
         </Form>
       </Modal>
     </>

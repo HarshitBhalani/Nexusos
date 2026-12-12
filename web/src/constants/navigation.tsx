@@ -274,6 +274,38 @@ const ORDERS: NavItem = {
   ],
 };
 
+const DELIVERY: NavItem = {
+  key: 'delivery-section',
+  label: 'Dispatch & delivery',
+  icon: <InboxOutlined />,
+  children: [
+    {
+      key: 'dispatches',
+      label: 'Dispatches',
+      path: 'dispatches',
+      permission: 'orders.order.view',
+    },
+    {
+      key: 'delivery-runs',
+      label: 'Delivery runs',
+      path: 'delivery-runs',
+      permission: 'orders.delivery.manage',
+    },
+    {
+      key: 'drivers',
+      label: 'Drivers',
+      path: 'drivers',
+      permission: 'orders.driver.manage',
+    },
+    {
+      key: 'deliveries/mine',
+      label: 'My deliveries',
+      path: 'deliveries/mine',
+      permission: 'orders.delivery.execute',
+    },
+  ],
+};
+
 /** Bulk counters collect payments against accounts; setup stays in management. */
 const BILLING_DESK: NavItem = { ...BILLING, children: BILLING.children?.slice(0, 3) };
 
@@ -285,7 +317,7 @@ const LOOKUPS: readonly NavItem[] = [
 
 export const NAVIGATION: Readonly<Record<Workspace, readonly NavItem[]>> = {
   retail: [OVERVIEW, POS, ...LOOKUPS, INVENTORY, SYSTEM],
-  bulk: [OVERVIEW, ORDERS, ...LOOKUPS, BILLING_DESK, INVENTORY, SYSTEM],
+  bulk: [OVERVIEW, ORDERS, DELIVERY, ...LOOKUPS, BILLING_DESK, INVENTORY, SYSTEM],
   management: [OVERVIEW, CATALOGUE, CUSTOMERS, PRICING, BILLING, INVENTORY, DATA, SETTINGS, SYSTEM],
 };
 

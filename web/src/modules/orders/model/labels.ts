@@ -1,3 +1,10 @@
+import {
+  DELIVERY_RUN_STATUSES,
+  DELIVERY_STOP_STATUSES,
+  type DeliveryRunStatus,
+  type DeliveryStopStatus,
+} from '../api/deliveryApi';
+import { DISPATCH_SUPPLY_STATUSES, type DispatchSupplyStatus } from '../api/dispatchesApi';
 import { QUOTATION_STATUSES, type Quotation, type QuotationStatus } from '../api/quotationsApi';
 import { TRANSFER_STATUSES, type TransferStatus } from '../api/transfersApi';
 import {
@@ -100,6 +107,49 @@ export const TRANSFER_STATUS_META: Readonly<Record<TransferStatus, { label: stri
 export const TRANSFER_STATUS_OPTIONS = TRANSFER_STATUSES.map((value) => ({
   value,
   label: TRANSFER_STATUS_META[value].label,
+}));
+
+export const DISPATCH_SUPPLY_META: Readonly<
+  Record<DispatchSupplyStatus, { label: string; tone: Tone }>
+> = {
+  in_transit: { label: 'In transit', tone: 'info' },
+  supplied: { label: 'Supplied', tone: 'success' },
+  delivery_failed: { label: 'Delivery failed', tone: 'danger' },
+  uncertain: { label: 'Uncertain', tone: 'danger' },
+};
+
+export const DISPATCH_SUPPLY_OPTIONS = DISPATCH_SUPPLY_STATUSES.map((value) => ({
+  value,
+  label: DISPATCH_SUPPLY_META[value].label,
+}));
+
+export const DELIVERY_RUN_STATUS_META: Readonly<
+  Record<DeliveryRunStatus, { label: string; tone: Tone }>
+> = {
+  planned: { label: 'Planned', tone: 'neutral' },
+  in_progress: { label: 'In progress', tone: 'info' },
+  completed: { label: 'Completed', tone: 'success' },
+  cancelled: { label: 'Cancelled', tone: 'danger' },
+};
+
+export const DELIVERY_RUN_STATUS_OPTIONS = DELIVERY_RUN_STATUSES.map((value) => ({
+  value,
+  label: DELIVERY_RUN_STATUS_META[value].label,
+}));
+
+export const DELIVERY_STOP_STATUS_META: Readonly<
+  Record<DeliveryStopStatus, { label: string; tone: Tone }>
+> = {
+  pending: { label: 'Pending', tone: 'neutral' },
+  out: { label: 'Out for delivery', tone: 'info' },
+  delivered: { label: 'Delivered', tone: 'success' },
+  failed: { label: 'Failed', tone: 'danger' },
+  returned: { label: 'Returned', tone: 'warning' },
+};
+
+export const DELIVERY_STOP_STATUS_OPTIONS = DELIVERY_STOP_STATUSES.map((value) => ({
+  value,
+  label: DELIVERY_STOP_STATUS_META[value].label,
 }));
 
 export function quotationLabel(q: Pick<Quotation, 'number' | 'draft_ref'>): string {

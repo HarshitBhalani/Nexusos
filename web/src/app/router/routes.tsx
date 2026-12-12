@@ -37,6 +37,13 @@ import {
 } from '@/modules/inventory';
 import { OnboardingPage } from '@/modules/onboarding';
 import {
+  DeliveryRunDetailPage,
+  DeliveryRunsPage,
+  DispatchCreatePage,
+  DispatchDetailPage,
+  DispatchesPage,
+  DriversPage,
+  MyDeliveriesPage,
   OrderDetailPage,
   OrderFormPage,
   OrderTypesPage,
@@ -237,6 +244,15 @@ const orderRoutes: RouteObject[] = [
     ]),
   ]),
   page('transfers', TransfersPage, 'Order transfers', 'orders.order.view'),
+  page('dispatches', DispatchesPage, 'Dispatches', 'orders.order.view', [
+    page('new', DispatchCreatePage, 'New dispatch', 'orders.order.dispatch'),
+    page(':dispatchId', DispatchDetailPage, 'Dispatch', 'orders.order.view'),
+  ]),
+  page('drivers', DriversPage, 'Drivers', 'orders.driver.manage'),
+  page('delivery-runs', DeliveryRunsPage, 'Delivery runs', 'orders.delivery.manage', [
+    page(':runId', DeliveryRunDetailPage, 'Delivery run', 'orders.delivery.manage'),
+  ]),
+  page('deliveries/mine', MyDeliveriesPage, 'My deliveries', 'orders.delivery.execute'),
 ];
 
 const SETTINGS_COMPONENTS: Readonly<Record<SettingsPageKey, ComponentType>> = {

@@ -3,7 +3,13 @@ import { apiGet, apiSend, apiUploadSigned } from '@/services/api';
 
 /** Signed uploads and downloads (tag `files`): upload-url → PUT bytes → confirm. */
 
-export const fileKindSchema = z.enum(['product_image', 'import', 'export']);
+export const fileKindSchema = z.enum([
+  'product_image',
+  'import',
+  'export',
+  'delivery_proof',
+  'delivery_signature',
+]);
 export type FileKind = z.infer<typeof fileKindSchema>;
 
 export const storedFileSchema = z.object({
@@ -31,11 +37,13 @@ const uploadSchema = z.object({
   expires_at: z.string(),
 });
 
-export type UploadKind = 'product_image' | 'import';
+export type UploadKind = 'product_image' | 'import' | 'delivery_proof' | 'delivery_signature';
 
 /** Limits the server enforces; checked here first so users hear about them before uploading. */
 export const UPLOAD_LIMITS: Readonly<Record<UploadKind, { maxBytes: number; accept: string }>> = {
   product_image: { maxBytes: 5 << 20, accept: 'image/jpeg,image/png' },
+  delivery_proof: { maxBytes: 5 << 20, accept: 'image/jpeg,image/png' },
+  delivery_signature: { maxBytes: 5 << 20, accept: 'image/jpeg,image/png' },
   import: {
     maxBytes: 10 << 20,
     accept: '.csv,.xlsx,text/csv,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
@@ -65,7 +73,11 @@ export function uploadProblem(kind: UploadKind, file: File): string | null {
   if (file.size > limit.maxBytes) {
     return `The file is larger than ${String(limit.maxBytes >> 20)} MB.`;
   }
-  if (kind === 'product_image' && file.type !== 'image/jpeg' && file.type !== 'image/png') {
+  if (
+    (kind === 'product_image' || kind === 'delivery_proof' || kind === 'delivery_signature') &&
+    file.type !== 'image/jpeg' &&
+    file.type !== 'image/png'
+  ) {
     return 'Use a JPEG or PNG image.';
   }
   if (kind === 'import' && !/\.(csv|xlsx)$/i.test(file.name)) {
