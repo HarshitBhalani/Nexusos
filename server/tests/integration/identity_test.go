@@ -8,6 +8,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
+	"log/slog"
 	"net/http"
 	"net/http/httptest"
 	"slices"
@@ -31,6 +32,7 @@ import (
 	"github.com/nexusos/nexusos/server/internal/modules/finance"
 	"github.com/nexusos/nexusos/server/internal/modules/identity"
 	"github.com/nexusos/nexusos/server/internal/modules/inventory"
+	"github.com/nexusos/nexusos/server/internal/modules/notifications"
 	"github.com/nexusos/nexusos/server/internal/modules/onboarding"
 	"github.com/nexusos/nexusos/server/internal/modules/orders"
 	"github.com/nexusos/nexusos/server/internal/modules/org"
@@ -41,6 +43,7 @@ import (
 	"github.com/nexusos/nexusos/server/internal/modules/taxes"
 	"github.com/nexusos/nexusos/server/internal/modules/team"
 	"github.com/nexusos/nexusos/server/internal/platform/database"
+	"github.com/nexusos/nexusos/server/internal/platform/events"
 	"github.com/nexusos/nexusos/server/internal/platform/httpserver"
 	"github.com/nexusos/nexusos/server/internal/platform/jobs"
 	"github.com/nexusos/nexusos/server/internal/platform/ratelimit"
@@ -90,14 +93,18 @@ func (o *outbox) count(to, tpl string) int {
 }
 
 type app struct {
-	srv     *httptest.Server
-	mail    *outbox
-	rdb     *redis.Client
-	loader  *access.Loader
-	appDB   *database.TxManager
-	data    *dataio.Service
-	finance *finance.Service
-	store   *storage.Local
+	srv         *httptest.Server
+	mail        *outbox
+	rdb         *redis.Client
+	loader      *access.Loader
+	appDB       *database.TxManager
+	data        *dataio.Service
+	finance     *finance.Service
+	notif       *notifications.Service
+	store       *storage.Local
+	tokens      *auth.TokenIssuer
+	identitySvc *identity.Service
+	log         *slog.Logger
 }
 
 // relaxedPolicy keeps the security behaviour but lifts per-IP limits that
@@ -166,6 +173,8 @@ func newApp(t *testing.T, policy identity.Policy) *app {
 	taxesSvc := taxes.NewService(txm, false)
 	billingSvc := billing.NewService(txm, taxesSvc, pricingSvc)
 	finSvc := finance.NewService(txm, nil)
+	notifSvc := notifications.NewService(txm, nil, events.NewRedisBus(rdb), log,
+		notifications.WithHeartbeat(150*time.Millisecond))
 	router := httpserver.NewRouter(httpserver.Deps{
 		Log: log, RequestTimeout: 10 * time.Second, System: sys,
 		AllowedOrigins: []string{"http://localhost:5173"},
@@ -194,11 +203,12 @@ func newApp(t *testing.T, policy identity.Policy) *app {
 			receivables.NewHandler(receivables.NewService(txm), log, requirePerm),
 			finance.NewHandler(finSvc, log, requirePerm),
 			reports.NewHandler(reportsSvc, log, requirePerm),
+			notifications.NewHandler(notifSvc, log),
 		},
 	})
 	srv := httptest.NewServer(router)
 	t.Cleanup(srv.Close)
-	return &app{srv: srv, mail: mail, rdb: rdb, loader: loader, appDB: txm, data: dataSvc, finance: finSvc, store: store}
+	return &app{srv: srv, mail: mail, rdb: rdb, loader: loader, appDB: txm, data: dataSvc, finance: finSvc, notif: notifSvc, store: store, tokens: tokens, identitySvc: svc, log: log}
 }
 
 type resp struct {
