@@ -98,6 +98,11 @@ const (
 	DriverManage    = "orders.driver.manage"
 	DeliveryManage  = "orders.delivery.manage"
 	DeliveryExecute = "orders.delivery.execute"
+
+	// Phase 7A: draft bulk invoices and invoice cancellation workflow (R2, R3).
+	InvoiceManage = "billing.invoice.manage"
+	InvoiceCancel = "billing.invoice.cancel"
+	InvoiceReview = "billing.invoice.review"
 )
 
 var catalogue = []Permission{
@@ -166,6 +171,9 @@ var catalogue = []Permission{
 	{Key: DriverManage, Module: "orders", Description: "Create and edit delivery drivers", BranchScoped: true},
 	{Key: DeliveryManage, Module: "orders", Description: "Create delivery runs, assign stops and view daily sheets", BranchScoped: true},
 	{Key: DeliveryExecute, Module: "orders", Description: "View own assigned deliveries, mark out/delivered/failed, upload proof and collect COD", BranchScoped: true},
+	{Key: InvoiceManage, Module: "billing", Description: "Create, edit, finalise and discard draft bulk invoices", BranchScoped: true},
+	{Key: InvoiceCancel, Module: "billing", Description: "Request or approve cancellation of finalised invoices", BranchScoped: true, Sensitive: true},
+	{Key: InvoiceReview, Module: "billing", Description: "Verify supply facts during invoice cancellation review", BranchScoped: true, Sensitive: true},
 }
 
 var byKey = func() map[string]Permission {

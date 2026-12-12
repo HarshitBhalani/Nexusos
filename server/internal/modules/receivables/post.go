@@ -22,13 +22,16 @@ const (
 	DocInvoice = "invoice"
 	DocPayment = "payment"
 	// DocCreditNote credits the account for goods returned; DocRefund debits it for money paid back.
-	DocCreditNote = "credit_note"
-	DocRefund     = "refund"
+	DocCreditNote      = "credit_note"
+	DocRefund          = "refund"
+	DocInvoiceReversal = "invoice_reversal"
+	DocPaymentReversal = "payment_reversal"
 )
 
 // Entry is one ledger line: a debit raises what the customer owes, a credit
 // lowers it. Exactly one of Debit and Credit is positive.
 type Entry struct {
+	ID         *uuid.UUID
 	CustomerID uuid.UUID
 	BranchID   uuid.UUID
 	Date       time.Time
@@ -169,10 +172,14 @@ func Post(ctx context.Context, tx pgx.Tx, entries []Entry) error {
 		if e.Debit.IsNegative() || e.Credit.IsNegative() || e.Debit.IsPositive() == e.Credit.IsPositive() {
 			return errors.New("receivables: an entry needs exactly one positive side")
 		}
+		id := uuid.Must(uuid.NewV7())
+		if e.ID != nil {
+			id = *e.ID
+		}
 		if _, err := tx.Exec(ctx, `INSERT INTO ledger_entries (id, tenant_id, customer_id, branch_id, entry_date,
 				doc_type, doc_id, doc_number, debit, credit, created_by)
 			VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11)`,
-			uuid.Must(uuid.NewV7()), t.TenantID, e.CustomerID, e.BranchID, e.Date, e.DocType, e.DocID, e.DocNumber,
+			id, t.TenantID, e.CustomerID, e.BranchID, e.Date, e.DocType, e.DocID, e.DocNumber,
 			e.Debit, e.Credit, t.UserID); err != nil {
 			return err
 		}
