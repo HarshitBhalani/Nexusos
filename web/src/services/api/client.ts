@@ -185,6 +185,28 @@ export interface Page<T> {
   meta: PageMeta;
 }
 
+export interface ResponseWithMeta<T> {
+  data: T;
+  meta: PageMeta;
+}
+
+/** GET an endpoint returning `{ data, meta }`, validating both `data` and pagination `meta`. */
+export async function apiGetWithMeta<T extends z.ZodType>(
+  url: string,
+  schema: T,
+  params?: Readonly<Record<string, string>>,
+  config?: AxiosRequestConfig,
+): Promise<ResponseWithMeta<z.infer<T>>> {
+  const response = await apiClient.get<unknown>(url, { ...config, params });
+  const data = parseEnvelope(response, schema);
+  const envelope = successEnvelopeSchema.safeParse(response.data);
+  const meta = pageMetaSchema.safeParse(envelope.success ? envelope.data.meta : undefined);
+  if (!meta.success) {
+    throw invalidResponse(response, meta.error);
+  }
+  return { data, meta: meta.data };
+}
+
 /** GET a paged list: validates every item and the `meta` block. */
 export async function apiGetPage<T extends z.ZodType>(
   url: string,
@@ -192,14 +214,8 @@ export async function apiGetPage<T extends z.ZodType>(
   params?: Readonly<Record<string, string>>,
   config?: AxiosRequestConfig,
 ): Promise<Page<z.infer<T>>> {
-  const response = await apiClient.get<unknown>(url, { ...config, params });
-  const items = parseEnvelope(response, z.array(itemSchema));
-  const envelope = successEnvelopeSchema.safeParse(response.data);
-  const meta = pageMetaSchema.safeParse(envelope.success ? envelope.data.meta : undefined);
-  if (!meta.success) {
-    throw invalidResponse(response, meta.error);
-  }
-  return { items, meta: meta.data };
+  const { data, meta } = await apiGetWithMeta(url, z.array(itemSchema), params, config);
+  return { items: data, meta };
 }
 
 export interface DownloadedFile {

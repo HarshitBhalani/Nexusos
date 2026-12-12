@@ -1,4 +1,6 @@
 import {
+  BarChartOutlined,
+  CalendarOutlined,
   DashboardOutlined,
   DatabaseOutlined,
   FileTextOutlined,
@@ -21,6 +23,8 @@ export interface NavItem {
   path?: string;
   /** Permission needed to see the item (UI only; the server checks every request). */
   permission?: string;
+  /** Shows the item when the user holds any one of these permissions. */
+  anyPermission?: readonly string[];
   children?: readonly NavItem[];
 }
 
@@ -324,6 +328,35 @@ const DELIVERY: NavItem = {
   ],
 };
 
+const REPORT_VIEW_PERMISSIONS = [
+  'reports.sales.view',
+  'reports.gst.view',
+  'reports.receivables.view',
+  'reports.inventory.view',
+] as const;
+
+const FINANCE: NavItem = {
+  key: 'finance',
+  label: 'Accounting',
+  icon: <CalendarOutlined />,
+  children: [
+    {
+      key: 'finance/financial-years',
+      label: 'Financial years',
+      path: 'finance/financial-years',
+      permission: 'finance.fy.view',
+    },
+  ],
+};
+
+const REPORTS: NavItem = {
+  key: 'reports',
+  label: 'Reports',
+  icon: <BarChartOutlined />,
+  path: 'reports',
+  anyPermission: REPORT_VIEW_PERMISSIONS,
+};
+
 /** Bulk counters collect payments against accounts; setup stays in management. */
 const BILLING_DESK: NavItem = { ...BILLING, children: BILLING.children?.slice(0, 3) };
 
@@ -335,8 +368,20 @@ const LOOKUPS: readonly NavItem[] = [
 
 export const NAVIGATION: Readonly<Record<Workspace, readonly NavItem[]>> = {
   retail: [OVERVIEW, POS, ...LOOKUPS, INVENTORY, SYSTEM],
-  bulk: [OVERVIEW, ORDERS, DELIVERY, ...LOOKUPS, BILLING_DESK, INVENTORY, SYSTEM],
-  management: [OVERVIEW, CATALOGUE, CUSTOMERS, PRICING, BILLING, INVENTORY, DATA, SETTINGS, SYSTEM],
+  bulk: [OVERVIEW, ORDERS, DELIVERY, ...LOOKUPS, BILLING_DESK, INVENTORY, REPORTS, SYSTEM],
+  management: [
+    OVERVIEW,
+    CATALOGUE,
+    CUSTOMERS,
+    PRICING,
+    BILLING,
+    FINANCE,
+    INVENTORY,
+    REPORTS,
+    DATA,
+    SETTINGS,
+    SYSTEM,
+  ],
 };
 
 /** Removes items the user may not see, and groups left without children. */
@@ -346,6 +391,9 @@ export function visibleNavItems(
 ): NavItem[] {
   return items.flatMap((item): NavItem[] => {
     if (item.permission !== undefined && !can(item.permission)) {
+      return [];
+    }
+    if (item.anyPermission !== undefined && !item.anyPermission.some(can)) {
       return [];
     }
     if (item.children === undefined) {

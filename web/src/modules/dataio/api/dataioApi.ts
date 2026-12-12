@@ -14,6 +14,9 @@ import { fileLinkSchema } from '@/services/files/filesApi';
 export const dataKindSchema = z.enum(['products', 'customers', 'price_list_items']);
 export type DataKind = z.infer<typeof dataKindSchema>;
 
+export const exportKindSchema = z.enum(['products', 'customers', 'price_list_items', 'report']);
+export type ExportKind = z.infer<typeof exportKindSchema>;
+
 export interface KindInfo {
   label: string;
   /** Needed to import (create) this kind. */
@@ -102,7 +105,7 @@ export type ImportRow = z.infer<typeof importRowSchema>;
 
 export const exportJobSchema = z.object({
   id: z.string(),
-  kind: dataKindSchema,
+  kind: exportKindSchema,
   format: z.enum(['csv', 'xlsx']),
   params: z.record(z.string(), z.unknown()),
   status: z.enum(['queued', 'running', 'completed', 'failed']),
@@ -167,6 +170,14 @@ export const dataKeys = {
   exportLists: ['dataio', 'exports'] as const,
   priceLists: ['pricing', 'price-lists', 'refs'] as const,
 };
+
+export function exportJobLabel(job: ExportJob): string {
+  if (job.kind === 'report') {
+    const key = typeof job.params.report_key === 'string' ? job.params.report_key : '';
+    return key === '' ? 'Report' : `Report · ${key.replaceAll('_', ' ')}`;
+  }
+  return DATA_KINDS[job.kind].label;
+}
 
 /** Saves a downloaded file through a temporary link. */
 export function saveDownloadedFile(file: DownloadedFile): void {

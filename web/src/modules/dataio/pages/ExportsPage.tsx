@@ -26,6 +26,7 @@ import {
   DATA_KINDS,
   dataioApi,
   dataKeys,
+  exportJobLabel,
   exportRunning,
   type DataKind,
   type ExportFormat,
@@ -186,7 +187,7 @@ function NewExportModal({ kinds, onClose }: { kinds: DataKind[]; onClose: () => 
 }
 
 const columns: NxColumn<ExportJob>[] = [
-  { key: 'kind', title: 'Records', hideable: false, render: (e) => DATA_KINDS[e.kind].label },
+  { key: 'kind', title: 'Records', hideable: false, render: (e) => exportJobLabel(e) },
   { key: 'format', title: 'Format', render: (e) => e.format.toUpperCase() },
   { key: 'status', title: 'Status', render: (e) => <ExportStatusBadge status={e.status} /> },
   { key: 'rows', title: 'Rows', align: 'right', render: (e) => e.row_count ?? '—' },
