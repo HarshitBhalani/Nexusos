@@ -62,6 +62,7 @@ func (h *Handler) Routes(r chi.Router) {
 	r.With(h.require(permissions.PaymentRecord), h.idempotent).Post("/payments", h.recordReceipt)
 
 	h.draftAndCancellationRoutes(r)
+	h.paymentAndRefundRoutes(r)
 }
 
 func (h *Handler) fail(w http.ResponseWriter, r *http.Request, err error) {
@@ -218,6 +219,7 @@ func (h *Handler) payments(w http.ResponseWriter, r *http.Request) {
 		CustomerID:    fl.UUID("customer_id"),
 		PaymentModeID: fl.UUID("payment_mode_id"),
 		Sources:       fl.Enum("source", PaymentSources...),
+		Statuses:      fl.Enum("status", ReceiptStatuses...),
 		Unallocated:   fl.Bool("unallocated", false),
 	}
 	if err := fl.Err(); err != nil {

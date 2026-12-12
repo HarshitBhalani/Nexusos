@@ -173,12 +173,14 @@ func loadInvoice(ctx context.Context, tx pgx.Tx, id uuid.UUID) (InvoiceDetail, e
 	if err != nil {
 		return d, err
 	}
-	rows, err = tx.Query(ctx, `SELECT p.id, p.source, p.number, m.id, m.name, a.amount::text, p.tendered::text,
+	rows, err = tx.Query(ctx, `SELECT p.id, p.source, p.number, m.id, m.name, SUM(a.amount)::text, p.tendered::text,
 			(p.tendered - p.amount)::text, p.reference, p.received_on
 		FROM payment_allocations a
 		JOIN payments p ON p.id = a.payment_id
 		JOIN payment_modes m ON m.id = p.payment_mode_id
-		WHERE a.invoice_id = $1 ORDER BY a.created_at, a.id`, id)
+		WHERE a.invoice_id = $1 AND p.status <> 'cancelled'
+		GROUP BY p.id, m.id
+		ORDER BY MIN(a.created_at), p.id`, id)
 	if err != nil {
 		return d, err
 	}

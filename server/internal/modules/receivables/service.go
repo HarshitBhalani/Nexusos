@@ -107,9 +107,9 @@ func (s *Service) Account(ctx context.Context, customerID uuid.UUID) (AccountSum
 		}
 		var openDue, overdueDue string
 		err = tx.QueryRow(ctx, `
-			SELECT count(*), COALESCE(SUM(i.grand_total - i.amount_paid), 0)::text,
+			SELECT count(*), COALESCE(SUM(i.grand_total - i.amount_paid - i.amount_credited), 0)::text,
 			       count(*) FILTER (WHERE i.due_date < (now() AT TIME ZONE b.timezone)::date),
-			       COALESCE(SUM(i.grand_total - i.amount_paid) FILTER (WHERE i.due_date < (now() AT TIME ZONE b.timezone)::date), 0)::text
+			       COALESCE(SUM(i.grand_total - i.amount_paid - i.amount_credited) FILTER (WHERE i.due_date < (now() AT TIME ZONE b.timezone)::date), 0)::text
 			FROM invoices i JOIN branches b ON b.id = i.branch_id
 			WHERE i.customer_id = $1 AND i.status = 'finalised' AND i.payment_status <> 'paid'`, customerID).
 			Scan(&out.OpenInvoices.Count, &openDue, &out.OverdueInvoices.Count, &overdueDue)
@@ -276,8 +276,10 @@ func NewHandler(svc *Service, log *slog.Logger, require func(key string) func(ht
 
 func (h *Handler) Routes(r chi.Router) {
 	view := h.require(permissions.LedgerView)
+	r.With(view).Get("/receivables/ageing", h.ageing)
 	r.With(view).Get("/customers/{id}/account", h.account)
 	r.With(view).Get("/customers/{id}/ledger", h.ledger)
+	r.With(view).Get("/customers/{id}/ageing", h.customerAgeing)
 }
 
 func (h *Handler) account(w http.ResponseWriter, r *http.Request) {
