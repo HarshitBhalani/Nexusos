@@ -121,6 +121,10 @@ const (
 	ReportViewReceivables = "reports.receivables.view"
 	ReportViewInventory   = "reports.inventory.view"
 	ReportExport          = "reports.report.export"
+
+	// Phase 9C: print templates and PDF rendering.
+	PrintingView   = "printing.template.view"
+	PrintingManage = "printing.template.manage"
 )
 
 var catalogue = []Permission{
@@ -204,6 +208,8 @@ var catalogue = []Permission{
 	{Key: ReportViewReceivables, Module: "reports", Description: "View collections and customer outstanding reports"},
 	{Key: ReportViewInventory, Module: "reports", Description: "View stock valuation and low-stock reports", BranchScoped: true},
 	{Key: ReportExport, Module: "reports", Description: "Export reports to CSV or Excel"},
+	{Key: PrintingView, Module: "printing", Description: "View print templates and layout settings"},
+	{Key: PrintingManage, Module: "printing", Description: "Create, edit, duplicate and set default print templates", Sensitive: true},
 }
 
 var byKey = func() map[string]Permission {
