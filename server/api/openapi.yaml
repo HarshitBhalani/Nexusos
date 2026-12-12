@@ -79,6 +79,8 @@ tags:
     description: In-app notifications, preferences, FCM device tokens, outbox relay and SSE event streams
   - name: search
     description: Permission- and branch-scoped global search across tenant records plus per-user recent searches
+  - name: printing
+    description: Print templates, version history, HTML preview rendering and headless Chromium PDF generation
   - name: tax
     description: GST rule sets and tax evaluation (R6–R8)
   - name: files
@@ -5331,6 +5333,177 @@ paths:
         '204': { description: Deleted }
         '404': { $ref: '#/components/responses/Error' }
 
+  /api/v1/print-templates:
+    get:
+      tags: [printing]
+      operationId: listPrintTemplates
+      summary: List print templates
+      description: Requires `printing.template.view`.
+      parameters:
+        - { name: doc_type, in: query, schema: { type: string, enum: [invoice, pos_receipt, order, quotation, payment, credit_note, statement] } }
+      responses:
+        '200':
+          description: Print templates
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/PrintTemplateListEnvelope' }
+    post:
+      tags: [printing]
+      operationId: createPrintTemplate
+      summary: Create a print template
+      description: Requires `printing.template.manage`. Audited.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/CreatePrintTemplateInput' }
+      responses:
+        '201':
+          description: Created print template
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/PrintTemplateDetailEnvelope' }
+        '409': { $ref: '#/components/responses/Error' }
+        '422': { $ref: '#/components/responses/Error' }
+  /api/v1/print-templates/{id}:
+    parameters:
+      - { $ref: '#/components/parameters/Id' }
+    get:
+      tags: [printing]
+      operationId: getPrintTemplate
+      summary: Get a print template and active version configuration
+      description: Requires `printing.template.view`.
+      responses:
+        '200':
+          description: Print template detail
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/PrintTemplateDetailEnvelope' }
+        '404': { $ref: '#/components/responses/Error' }
+    patch:
+      tags: [printing]
+      operationId: updatePrintTemplate
+      summary: Update a print template and append a config version if config changed
+      description: Requires `printing.template.manage`. Audited.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/UpdatePrintTemplateInput' }
+      responses:
+        '200':
+          description: Updated print template
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/PrintTemplateDetailEnvelope' }
+        '404': { $ref: '#/components/responses/Error' }
+        '409': { $ref: '#/components/responses/Error' }
+        '422': { $ref: '#/components/responses/Error' }
+    delete:
+      tags: [printing]
+      operationId: deletePrintTemplate
+      summary: Delete a non-default print template
+      description: Requires `printing.template.manage`. Returns `409 CANNOT_DELETE_DEFAULT` if active default. Audited.
+      responses:
+        '204': { description: Deleted }
+        '404': { $ref: '#/components/responses/Error' }
+        '409': { $ref: '#/components/responses/Error' }
+  /api/v1/print-templates/{id}/duplicate:
+    parameters:
+      - { $ref: '#/components/parameters/Id' }
+    post:
+      tags: [printing]
+      operationId: duplicatePrintTemplate
+      summary: Duplicate an existing print template
+      description: Requires `printing.template.manage`. Audited.
+      requestBody:
+        required: false
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                name: { type: string, maxLength: 120 }
+      responses:
+        '201':
+          description: Duplicated template
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/PrintTemplateDetailEnvelope' }
+        '404': { $ref: '#/components/responses/Error' }
+        '409': { $ref: '#/components/responses/Error' }
+  /api/v1/print-templates/{id}/set-default:
+    parameters:
+      - { $ref: '#/components/parameters/Id' }
+    post:
+      tags: [printing]
+      operationId: setDefaultPrintTemplate
+      summary: Set a print template as the tenant default for its doc_type
+      description: Requires `printing.template.manage`. Audited.
+      responses:
+        '200':
+          description: Template promoted to default
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/PrintTemplateDetailEnvelope' }
+        '404': { $ref: '#/components/responses/Error' }
+  /api/v1/print-templates/{id}/versions:
+    parameters:
+      - { $ref: '#/components/parameters/Id' }
+    get:
+      tags: [printing]
+      operationId: listPrintTemplateVersions
+      summary: List immutable config versions of a template
+      description: Requires `printing.template.view`.
+      responses:
+        '200':
+          description: Version list
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/PrintTemplateVersionListEnvelope' }
+        '404': { $ref: '#/components/responses/Error' }
+  /api/v1/print/render/{doc_type}/{id}:
+    parameters:
+      - { name: doc_type, in: path, required: true, schema: { type: string, enum: [invoice, pos_receipt, order, quotation, payment, credit_note, statement] } }
+      - { $ref: '#/components/parameters/Id' }
+      - { name: template, in: query, schema: { type: string, format: uuid } }
+      - { name: version, in: query, schema: { type: integer, minimum: 1 } }
+    get:
+      tags: [printing]
+      operationId: renderPrintHTML
+      summary: Render a tenant document to printable HTML
+      description: Checks the document's own view permission and branch access.
+      responses:
+        '200':
+          description: Printable HTML document
+          content:
+            text/html:
+              schema: { type: string }
+        '403': { $ref: '#/components/responses/Error' }
+        '404': { $ref: '#/components/responses/Error' }
+        '422': { $ref: '#/components/responses/Error' }
+  /api/v1/print/pdf/{doc_type}/{id}:
+    parameters:
+      - { name: doc_type, in: path, required: true, schema: { type: string, enum: [invoice, pos_receipt, order, quotation, payment, credit_note, statement] } }
+      - { $ref: '#/components/parameters/Id' }
+      - { name: template, in: query, schema: { type: string, format: uuid } }
+      - { name: version, in: query, schema: { type: integer, minimum: 1 } }
+    get:
+      tags: [printing]
+      operationId: renderPrintPDF
+      summary: Render a tenant document to PDF via headless Chromium
+      description: Checks the document's own view permission and branch access.
+      responses:
+        '200':
+          description: PDF document bytes
+          content:
+            application/pdf:
+              schema: { type: string, format: binary }
+        '403': { $ref: '#/components/responses/Error' }
+        '404': { $ref: '#/components/responses/Error' }
+        '422': { $ref: '#/components/responses/Error' }
+        '503': { $ref: '#/components/responses/Error' }
+
   /api/v1/price-groups:
     get:
       tags: [pricing]
@@ -9711,3 +9884,82 @@ components:
       properties:
         success: { type: boolean, const: true }
         data: { type: array, items: { $ref: '#/components/schemas/RecentSearch' } }
+    PrintTemplateConfig:
+      type: object
+      required: [header_title, show_logo, show_gstin, show_hsn, show_tax_breakup, show_qr, footer_text]
+      properties:
+        header_title: { type: string, minLength: 1, maxLength: 80 }
+        show_logo: { type: boolean }
+        show_gstin: { type: boolean }
+        show_hsn: { type: boolean }
+        show_tax_breakup: { type: boolean }
+        show_qr: { type: boolean }
+        footer_text: { type: string, maxLength: 500 }
+        accent_color: { type: string, pattern: '^#[0-9A-Fa-f]{6}$' }
+    PrintTemplate:
+      type: object
+      required: [id, doc_type, paper, name, is_default, current_version, created_at, updated_at, version]
+      properties:
+        id: { type: string, format: uuid }
+        doc_type: { type: string, enum: [invoice, pos_receipt, order, quotation, payment, credit_note, statement] }
+        paper: { type: string, enum: [a4p, a4l, t58, t80] }
+        name: { type: string }
+        is_default: { type: boolean }
+        current_version: { type: integer }
+        created_by: { type: [string, 'null'], format: uuid }
+        created_at: { type: string, format: date-time }
+        updated_at: { type: string, format: date-time }
+        version: { type: integer }
+    PrintTemplateDetail:
+      allOf:
+        - $ref: '#/components/schemas/PrintTemplate'
+        - type: object
+          required: [config]
+          properties:
+            config: { $ref: '#/components/schemas/PrintTemplateConfig' }
+    PrintTemplateVersion:
+      type: object
+      required: [id, template_id, version, config, created_at]
+      properties:
+        id: { type: string, format: uuid }
+        template_id: { type: string, format: uuid }
+        version: { type: integer }
+        config: { $ref: '#/components/schemas/PrintTemplateConfig' }
+        created_by: { type: [string, 'null'], format: uuid }
+        created_at: { type: string, format: date-time }
+    CreatePrintTemplateInput:
+      type: object
+      required: [doc_type, paper, name, config]
+      properties:
+        doc_type: { type: string, enum: [invoice, pos_receipt, order, quotation, payment, credit_note, statement] }
+        paper: { type: string, enum: [a4p, a4l, t58, t80] }
+        name: { type: string, minLength: 1, maxLength: 120 }
+        is_default: { type: boolean }
+        config: { $ref: '#/components/schemas/PrintTemplateConfig' }
+    UpdatePrintTemplateInput:
+      type: object
+      required: [version]
+      properties:
+        version: { type: integer }
+        name: { type: string, minLength: 1, maxLength: 120 }
+        paper: { type: string, enum: [a4p, a4l, t58, t80] }
+        is_default: { type: boolean }
+        config: { $ref: '#/components/schemas/PrintTemplateConfig' }
+    PrintTemplateListEnvelope:
+      type: object
+      required: [success, data]
+      properties:
+        success: { type: boolean, const: true }
+        data: { type: array, items: { $ref: '#/components/schemas/PrintTemplate' } }
+    PrintTemplateDetailEnvelope:
+      type: object
+      required: [success, data]
+      properties:
+        success: { type: boolean, const: true }
+        data: { $ref: '#/components/schemas/PrintTemplateDetail' }
+    PrintTemplateVersionListEnvelope:
+      type: object
+      required: [success, data]
+      properties:
+        success: { type: boolean, const: true }
+        data: { type: array, items: { $ref: '#/components/schemas/PrintTemplateVersion' } }

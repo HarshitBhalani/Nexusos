@@ -279,7 +279,9 @@ Exit: documents 00–14 approved; open decisions closed.
 - **Done (9B — Global Search & Recent Searches):**
   - **Schema (`000025_search`):** Added `recent_searches` table (RLS/FORCE RLS, case-insensitive `(tenant_id, user_id, lower(query))` upsert index) and `pg_trgm` GIN indexes on `orders` (`number`, `customer_name`), `invoices` (`number`, `customer_name`), `payments` (`number`, `reference`), and `branches` (`name`).
   - **Search module (`internal/modules/search`) & Tests:** Read-only `GET /search?q=&types=&limit=` across `customers`, `products`, `orders`, `invoices`, `payments`, `team`, and `branches`, enforcing caller permissions + branch restrictions (`HasInBranch`), plus `/search/recent` CRUD. Verified via `search_test.go` (`TestGlobalSearchPermissionsAndBranchScoping`, `TestRecentSearchesLifecycle`). Next: **9C — Print Templates & PDF Rendering Backend**.
-- Print templates: designer settings, versions, duplicate, default, preview, server PDF (headless Chromium via a worker job).
+- **Done (9C — Print Templates, HTML Preview & Headless PDF Rendering):**
+  - **Schema & Permissions (`000026_printing`):** Added `print_templates` (one default per tenant+doc_type), `print_template_versions`, `seed_print_templates(tenant)` wired into registration, `printing.template.view`, and `printing.template.manage`.
+  - **Printing Module (`internal/modules/printing`) & Tests:** CRUD `/print-templates*`, `/duplicate`, `/set-default`, `/versions`, HTML renderer `GET /print/render/{doc_type}/{id}?template=&version=` with A4/thermal `@page` sizing, and `ChromiumRenderer` for `GET /print/pdf/{doc_type}/{id}`. Verified via `printing_test.go` (`TestPrintTemplatesCRUDVersionsDuplicateAndDefault`, `TestPrintRenderHTMLAndHeadlessPDF`). Next: **9D — Real-time Notifications, Global Search (Ctrl/Cmd+K) & Print Templates Web UI**.
 - **Exit:** SSE replay test after forced disconnect; multi-instance fan-out test; FCM invalid token cleanup test.
 
 ## Phase 9 — Reports & Period Closing

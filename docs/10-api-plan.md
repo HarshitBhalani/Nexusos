@@ -99,6 +99,8 @@ State changes are explicit action endpoints, not generic PATCH of `status`:
 **Printing**
 `CRUD /print-templates` · `POST /print-templates/{id}/duplicate|set-default` · `GET /print-templates/{id}/versions` · `GET /print/render/{doc_type}/{id}?template=` (HTML) · `GET /print/pdf/{doc_type}/{id}`
 
+**As built (9C):** Permissions `printing.template.view`, `printing.template.manage`; 8 default templates seeded on tenant registration (`seed_print_templates`); HTML renderer via `html/template` with `@page` sizing (`a4p`, `a4l`, `t58`, `t80`), and server PDF via `ChromiumRenderer` (`CHROME_BIN` / auto-detected Chrome/Edge headless `--print-to-pdf`). Document rendering/PDF checks the document's own view/branch permission.
+
 **Audit**
 `GET /audit-logs?entity_type=&entity_id=&actor=&from=&to=`
 
