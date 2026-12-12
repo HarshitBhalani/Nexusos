@@ -53,6 +53,7 @@ func (h *Handler) Routes(r chi.Router) {
 	h.quotationRoutes(r)
 	h.transferRoutes(r)
 	h.dispatchRoutes(r)
+	h.deliveryRoutes(r)
 }
 
 func (h *Handler) fail(w http.ResponseWriter, r *http.Request, err error) {
