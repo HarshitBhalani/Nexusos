@@ -298,6 +298,21 @@ func (s *Service) RunCloseTask(ctx context.Context, task CloseTask) error {
 			}
 		}
 
+		outboxPayload, _ := json.Marshal(map[string]any{
+			"fy_id":              task.FYID,
+			"name":               fyName,
+			"title":              fmt.Sprintf("%s closed", fyName),
+			"body":               fmt.Sprintf("Carry-forward receivables: %s (%d customers).", summary.TotalReceivables, summary.CarryForwardCount),
+			"link":               "/finance/financial-years/" + task.FYID.String(),
+			"severity":           "success",
+			"recipient_user_ids": []uuid.UUID{task.UserID},
+		})
+		if _, err := tx.Exec(ctx, `INSERT INTO outbox_events (id, tenant_id, event_type, aggregate_type, aggregate_id, payload)
+			VALUES ($1, $2, 'finance.fy_closed', 'financial_year', $3, $4)`,
+			uuid.Must(uuid.NewV7()), t.TenantID, task.FYID, outboxPayload); err != nil {
+			return err
+		}
+
 		return rowops.Record(ctx, tx, "finance.fy.closed", "financial_year", task.FYID, nil, map[string]any{
 			"name": fyName, "carry_forward_count": summary.CarryForwardCount, "total_receivables": summary.TotalReceivables,
 		})

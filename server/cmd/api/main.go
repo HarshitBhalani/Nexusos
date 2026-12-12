@@ -30,6 +30,7 @@ import (
 	"github.com/nexusos/nexusos/server/internal/modules/finance"
 	"github.com/nexusos/nexusos/server/internal/modules/identity"
 	"github.com/nexusos/nexusos/server/internal/modules/inventory"
+	"github.com/nexusos/nexusos/server/internal/modules/notifications"
 	"github.com/nexusos/nexusos/server/internal/modules/onboarding"
 	"github.com/nexusos/nexusos/server/internal/modules/orders"
 	"github.com/nexusos/nexusos/server/internal/modules/org"
@@ -42,6 +43,7 @@ import (
 	"github.com/nexusos/nexusos/server/internal/platform/buildinfo"
 	"github.com/nexusos/nexusos/server/internal/platform/config"
 	"github.com/nexusos/nexusos/server/internal/platform/database"
+	"github.com/nexusos/nexusos/server/internal/platform/events"
 	"github.com/nexusos/nexusos/server/internal/platform/httpserver"
 	"github.com/nexusos/nexusos/server/internal/platform/jobs"
 	"github.com/nexusos/nexusos/server/internal/platform/logger"
@@ -136,6 +138,7 @@ func run() error {
 		dataio.QueueFrom(jobs.AsynqEnqueuer{Client: queue}))
 	reportsSvc := reports.NewService(txm, dataSvc)
 	dataSvc.SetReportExporter(reportsSvc)
+	notifSvc := notifications.NewService(txm, nil, events.NewRedisBus(rdb), log)
 	accessLoader := access.NewLoader(txm, rdb)
 	identitySvc := identity.NewService(identity.Deps{Tx: txm, Redis: rdb, Tokens: tokens, OTP: otp,
 		Jobs: jobs.AsynqEnqueuer{Client: queue}, Log: log, Policy: identity.DefaultPolicy(), Access: accessLoader})
@@ -176,6 +179,7 @@ func run() error {
 			receivables.NewHandler(receivables.NewService(txm), log, requirePerm),
 			finance.NewHandler(finance.NewService(txm, jobs.AsynqEnqueuer{Client: queue}), log, requirePerm),
 			reports.NewHandler(reportsSvc, log, requirePerm),
+			notifications.NewHandler(notifSvc, log),
 		},
 	})
 

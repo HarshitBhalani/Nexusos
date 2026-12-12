@@ -62,6 +62,7 @@ func run() error {
 		{"@every 24h", jobs.TypeMaintenanceAuditParts, 30 * time.Minute},
 		{"@every 5m", jobs.TypeOrdersReservationExpiry, 4 * time.Minute},
 		{"@every 15m", jobs.TypeQuotationsExpiry, 10 * time.Minute},
+		{"@every 15s", jobs.TypeOutboxDispatch, 10 * time.Second},
 	}
 	for _, p := range periodic {
 		if _, err := s.Register(p.spec, asynq.NewTask(p.task, nil),

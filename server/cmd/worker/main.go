@@ -20,19 +20,23 @@ import (
 
 	"github.com/hibiken/asynq"
 	"github.com/jackc/pgx/v5/pgxpool"
+	"github.com/redis/go-redis/v9"
 
 	"github.com/nexusos/nexusos/server/internal/modules/catalog"
 	"github.com/nexusos/nexusos/server/internal/modules/customers"
 	"github.com/nexusos/nexusos/server/internal/modules/dataio"
 	"github.com/nexusos/nexusos/server/internal/modules/files"
 	"github.com/nexusos/nexusos/server/internal/modules/finance"
+	"github.com/nexusos/nexusos/server/internal/modules/notifications"
 	"github.com/nexusos/nexusos/server/internal/modules/pricing"
 	"github.com/nexusos/nexusos/server/internal/modules/reports"
 	"github.com/nexusos/nexusos/server/internal/platform/config"
 	"github.com/nexusos/nexusos/server/internal/platform/database"
+	"github.com/nexusos/nexusos/server/internal/platform/events"
 	"github.com/nexusos/nexusos/server/internal/platform/jobs"
 	"github.com/nexusos/nexusos/server/internal/platform/logger"
 	"github.com/nexusos/nexusos/server/internal/platform/mailer"
+	"github.com/nexusos/nexusos/server/internal/platform/redisx"
 	"github.com/nexusos/nexusos/server/internal/platform/storage"
 )
 
@@ -69,6 +73,11 @@ func run() error {
 	if err != nil {
 		return err
 	}
+	rdb, err := redisx.Connect(ctx, cfg.RedisURL, log)
+	if err != nil {
+		return err
+	}
+	defer func() { _ = rdb.Close() }()
 
 	var sender mailer.Sender
 	switch cfg.Mail.Driver {
@@ -119,7 +128,7 @@ func run() error {
 		return runExpiryJob(ctx, pool, log, `SELECT expire_quotations(1000)`, "quotations expired")
 	})
 
-	if err := registerDataTasks(ctx, cfg, mux, log); err != nil {
+	if err := registerDataTasks(ctx, cfg, pool, rdb, mux, log); err != nil {
 		return err
 	}
 
@@ -182,7 +191,7 @@ func authCleanup(ctx context.Context, pool *pgxpool.Pool, log *slog.Logger) erro
 // registerDataTasks wires import/export tasks. TENANT_DATABASE_URL is
 // required: an unhandled task would be retried and archived, leaving its job
 // stuck.
-func registerDataTasks(ctx context.Context, cfg config.Config, mux *asynq.ServeMux, log *slog.Logger) error {
+func registerDataTasks(ctx context.Context, cfg config.Config, platformPool *pgxpool.Pool, rdb *redis.Client, mux *asynq.ServeMux, log *slog.Logger) error {
 	if cfg.TenantDatabaseURL == "" {
 		return errors.New("TENANT_DATABASE_URL is required: a login role in nexus_app for import and export jobs")
 	}
@@ -202,6 +211,25 @@ func registerDataTasks(ctx context.Context, cfg config.Config, mux *asynq.ServeM
 	svc.SetReportExporter(reports.NewService(txm, svc))
 	svc.Register(mux, log)
 	finance.NewService(txm, nil).Register(mux, log)
+
+	var pushSender notifications.PushSender = notifications.NoopPushSender{}
+	if cfg.FCM.ProjectID != "" || cfg.FCM.Endpoint != "" {
+		tok := cfg.FCM.AccessToken
+		pushSender = &notifications.FCMSender{
+			ProjectID:   cfg.FCM.ProjectID,
+			Endpoint:    cfg.FCM.Endpoint,
+			AccessToken: func(context.Context) (string, error) { return tok, nil },
+		}
+	}
+	notifSvc := notifications.NewService(txm, platformPool, events.NewRedisBus(rdb), log,
+		notifications.WithPushSender(pushSender))
+	mux.HandleFunc(jobs.TypeOutboxDispatch, func(ctx context.Context, _ *asynq.Task) error {
+		n, err := notifSvc.DispatchOutbox(ctx, 100)
+		if n > 0 {
+			log.InfoContext(ctx, "outbox dispatched", "count", n)
+		}
+		return err
+	})
 	log.Info("data tasks enabled", "storage_dir", store.Dir)
 	return nil
 }
