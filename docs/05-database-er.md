@@ -180,6 +180,11 @@ Retail sales are `orders` with `channel='retail'` — one order model, so report
 - **Invoice traceability (`invoices`, `invoice_items`, `invoice_orders`):** `invoices` adds `is_early` + `early_reason` (CHECK `early_reason` required when `is_early`); `invoice_items` adds `order_id`, `order_item_id`, `dispatch_line_id`; `invoice_orders` (`invoice_id`, `order_id`, `active`) links orders to invoices. `billing.CreateOrderInvoiceTx` creates finalised bulk invoices using the order line's stored price snapshot (R4) and posts AR ledger entries.
 - **Stock deduction (C2) & reservation consumption:** `inventory.ConsumeOrderLines` reduces/marks `consumed` active reservations before `inventory.Post` posts `dispatch`, `delivery` or `handover` movements.
 
+**As built (Phase 6E):**
+- **`files.kind`:** extended with `'delivery_proof'` and `'delivery_signature'` (JPEG/PNG ≤ 5 MB, EXIF-stripped on confirm; downloadable by `orders.order.view`, `orders.delivery.execute`, or `orders.delivery.manage`).
+- **`drivers` & `driver_branches`:** `membership_id` is nullable (for external/third-party drivers) with partial unique `(tenant_id, membership_id)` when present; `driver_branches` restricts runs per driver by branch.
+- **`delivery_runs` (`RUN…`), `delivery_stops`, `delivery_returns`:** `delivery_stops` enforces deferred unique `(run_id, sequence)` and partial unique `(tenant_id, dispatch_id) WHERE status IN ('pending', 'out', 'delivered')` so failed dispatches can be re-assigned to another run. Stop delivery/failure records `delivery_returns` (`returned` | `damaged`), collects COD via `billing.RecordDeliveryCODTx`, posts C2/return/damage movements, and syncs dispatch, order, and run statuses.
+
 ## 6. Billing & receivables
 
 ```mermaid

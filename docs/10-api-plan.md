@@ -57,6 +57,8 @@ State changes are explicit action endpoints, not generic PATCH of `status`:
 
 **As built (6D):** `GET|POST /dispatches` (idempotent; supports partial and same-customer consolidated dispatch), `GET /dispatches/{id}`, `POST /dispatches/{id}/deliver`, `POST /orders/{id}/handover` (idempotent; walk-ins require full `payments`), `POST /orders/{id}/supply-status` (`uncertain`), `POST /invoices/early` (idempotent; reason required). `POST /order-types` accepts `invoice_issuance_point` (`order_confirm` or legal default). New codes: `OVER_DISPATCH`, `OVER_INVOICED`, `CONSOLIDATION_MISMATCH`.
 
+**As built (6E):** `GET|POST /drivers`, `PATCH /drivers/{id}` · `GET|POST /delivery-runs` (idempotent), `GET /delivery-runs/{id}`, `GET /delivery-runs/{id}/sheet`, `POST /delivery-runs/{id}/stops` · `GET /deliveries/mine` (driver sees only own stops) · `POST /delivery-stops/{id}/out`, `POST /delivery-stops/{id}/delivered` (idempotent; proof/signature file ids, COD collection, returns), `POST /delivery-stops/{id}/failed` (`reason` required, returns/damaged). New codes: `DUPLICATE_DRIVER`, `DISPATCH_ALREADY_ASSIGNED`.
+
 **Transfers**
 `POST /orders/{id}/transfers` · `GET /transfers?direction=incoming|outgoing` · `POST /transfers/{id}/accept|reject|cancel`
 

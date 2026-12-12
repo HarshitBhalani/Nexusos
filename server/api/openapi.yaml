@@ -67,6 +67,8 @@ tags:
     description: Bulk orders, order types and stock reservations (A1, R1, R4, R9)
   - name: quotations
     description: Bulk sales quotations, approval workflow, expiry and conversion to orders (R4, A19)
+  - name: delivery
+    description: Delivery drivers, runs, stops, proof/signature uploads, COD collection and returns (6E)
   - name: receivables
     description: Customer balances, credit and statements (AR sub-ledger)
   - name: tax
@@ -3632,6 +3634,258 @@ paths:
         '403': { $ref: '#/components/responses/Error' }
         '409': { $ref: '#/components/responses/Error' }
         '422': { $ref: '#/components/responses/Error' }
+  /api/v1/drivers:
+    get:
+      tags: [delivery]
+      operationId: listDrivers
+      summary: Delivery drivers in the caller's accessible branches
+      description: Requires `orders.driver.manage` or `orders.delivery.manage`.
+      parameters:
+        - { name: branch_id, in: query, schema: { type: string, format: uuid } }
+        - { name: active, in: query, schema: { type: boolean } }
+        - $ref: '#/components/parameters/Page'
+        - $ref: '#/components/parameters/PageSize'
+        - { name: sort, in: query, description: 'Allowed: `name`, `created_at`. Default `name`.', schema: { type: string } }
+        - $ref: '#/components/parameters/Q'
+      responses:
+        '200':
+          description: Paginated drivers
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/DriverPageEnvelope' }
+        '403': { $ref: '#/components/responses/Error' }
+        '422': { $ref: '#/components/responses/Error' }
+    post:
+      tags: [delivery]
+      operationId: createDriver
+      summary: Register an internal (staff membership) or external delivery driver
+      description: Requires `orders.driver.manage` in every branch in `branch_ids`. Audited. `409 DUPLICATE_DRIVER` if `membership_id` already has a driver profile.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/CreateDriverInput' }
+      responses:
+        '201':
+          description: Created driver
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/DriverEnvelope' }
+        '403': { $ref: '#/components/responses/Error' }
+        '409': { $ref: '#/components/responses/Error' }
+        '422': { $ref: '#/components/responses/Error' }
+  /api/v1/drivers/{id}:
+    parameters:
+      - { name: id, in: path, required: true, schema: { type: string, format: uuid } }
+    patch:
+      tags: [delivery]
+      operationId: updateDriver
+      summary: Update a delivery driver and branch assignments
+      description: Requires `orders.driver.manage`. Optimistic lock via `version` (`409 VERSION_CONFLICT`). Audited.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/UpdateDriverInput' }
+      responses:
+        '200':
+          description: Updated driver
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/DriverEnvelope' }
+        '403': { $ref: '#/components/responses/Error' }
+        '404': { $ref: '#/components/responses/Error' }
+        '409': { $ref: '#/components/responses/Error' }
+        '422': { $ref: '#/components/responses/Error' }
+  /api/v1/delivery-runs:
+    get:
+      tags: [delivery]
+      operationId: listDeliveryRuns
+      summary: Delivery runs in the caller's branches
+      description: Requires `orders.delivery.manage`.
+      parameters:
+        - { name: branch_id, in: query, schema: { type: string, format: uuid } }
+        - { name: driver_id, in: query, schema: { type: string, format: uuid } }
+        - { name: status, in: query, description: 'Comma-separated: `planned`, `in_progress`, `completed`, `cancelled`.', schema: { type: string } }
+        - { name: from, in: query, schema: { type: string, format: date } }
+        - { name: to, in: query, schema: { type: string, format: date } }
+        - $ref: '#/components/parameters/Page'
+        - $ref: '#/components/parameters/PageSize'
+        - { name: sort, in: query, description: 'Allowed: `run_date`, `created_at`, `number`. Default `-run_date`.', schema: { type: string } }
+        - $ref: '#/components/parameters/Q'
+      responses:
+        '200':
+          description: Paginated delivery runs
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/DeliveryRunPageEnvelope' }
+        '403': { $ref: '#/components/responses/Error' }
+        '422': { $ref: '#/components/responses/Error' }
+    post:
+      tags: [delivery]
+      operationId: createDeliveryRun
+      summary: Create a delivery run and optionally attach initial dispatch stops
+      description: Requires `orders.delivery.manage` in `branch_id`. Rejects dispatches already on an active run (`409 DISPATCH_ALREADY_ASSIGNED`). Idempotent. Audited.
+      parameters:
+        - $ref: '#/components/parameters/IdempotencyKey'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/CreateDeliveryRunInput' }
+      responses:
+        '201':
+          description: Created delivery run with stops
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/DeliveryRunEnvelope' }
+        '403': { $ref: '#/components/responses/Error' }
+        '409': { $ref: '#/components/responses/Error' }
+        '422': { $ref: '#/components/responses/Error' }
+  /api/v1/delivery-runs/{id}:
+    parameters:
+      - { name: id, in: path, required: true, schema: { type: string, format: uuid } }
+    get:
+      tags: [delivery]
+      operationId: getDeliveryRun
+      summary: Delivery run detail with ordered stops and dispatch lines
+      description: Requires `orders.delivery.manage` in the run's branch.
+      responses:
+        '200':
+          description: Delivery run detail
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/DeliveryRunEnvelope' }
+        '404': { $ref: '#/components/responses/Error' }
+  /api/v1/delivery-runs/{id}/stops:
+    parameters:
+      - { name: id, in: path, required: true, schema: { type: string, format: uuid } }
+    post:
+      tags: [delivery]
+      operationId: addDeliveryRunStops
+      summary: Append dispatch stops to an open delivery run
+      description: Requires `orders.delivery.manage`. Re-activates failed dispatches (re-deducting returned COD stock). Rejects active double-assignment (`409 DISPATCH_ALREADY_ASSIGNED`).
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/AddRunStopsInput' }
+      responses:
+        '200':
+          description: Updated delivery run with stops
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/DeliveryRunEnvelope' }
+        '404': { $ref: '#/components/responses/Error' }
+        '409': { $ref: '#/components/responses/Error' }
+        '422': { $ref: '#/components/responses/Error' }
+  /api/v1/delivery-runs/{id}/sheet:
+    parameters:
+      - { name: id, in: path, required: true, schema: { type: string, format: uuid } }
+    get:
+      tags: [delivery]
+      operationId: getDailyDeliverySheet
+      summary: Consolidated daily delivery manifest and item totals for a run
+      description: Requires `orders.delivery.manage` in the run's branch.
+      responses:
+        '200':
+          description: Delivery run sheet and consolidated item/COD totals
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/DailySheetEnvelope' }
+        '404': { $ref: '#/components/responses/Error' }
+  /api/v1/deliveries/mine:
+    get:
+      tags: [delivery]
+      operationId: listMyDeliveries
+      summary: Delivery stops assigned to the signed-in driver
+      description: Requires `orders.delivery.execute`. Strictly filtered to runs whose driver matches the caller's `membership_id`.
+      parameters:
+        - { name: status, in: query, description: 'Comma-separated: `pending`, `out`, `delivered`, `failed`, `returned`.', schema: { type: string } }
+        - { name: from, in: query, schema: { type: string, format: date } }
+        - { name: to, in: query, schema: { type: string, format: date } }
+        - $ref: '#/components/parameters/Page'
+        - $ref: '#/components/parameters/PageSize'
+        - $ref: '#/components/parameters/Q'
+      responses:
+        '200':
+          description: Stops assigned to the caller
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/MyDeliveryStopPageEnvelope' }
+        '403': { $ref: '#/components/responses/Error' }
+        '422': { $ref: '#/components/responses/Error' }
+  /api/v1/delivery-stops/{id}/out:
+    parameters:
+      - { name: id, in: path, required: true, schema: { type: string, format: uuid } }
+    post:
+      tags: [delivery]
+      operationId: startDeliveryStop
+      summary: Mark a stop out for delivery
+      description: Requires `orders.delivery.manage` in the branch, or `orders.delivery.execute` when the caller is the assigned driver. Transitions planned runs to `in_progress`.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/StopOutInput' }
+      responses:
+        '200':
+          description: Updated stop
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/DeliveryStopEnvelope' }
+        '403': { $ref: '#/components/responses/Error' }
+        '404': { $ref: '#/components/responses/Error' }
+        '409': { $ref: '#/components/responses/Error' }
+        '422': { $ref: '#/components/responses/Error' }
+  /api/v1/delivery-stops/{id}/delivered:
+    parameters:
+      - { name: id, in: path, required: true, schema: { type: string, format: uuid } }
+    post:
+      tags: [delivery]
+      operationId: deliverStop
+      summary: Complete a stop with optional proof, signature, COD receipt and returns
+      description: Requires `orders.delivery.manage`, or `orders.delivery.execute` as the assigned driver. Reconciles C2/return/damage stock, records COD payments onto the dispatch invoice and AR ledger, and syncs dispatch, order and run statuses. Idempotent. Audited.
+      parameters:
+        - $ref: '#/components/parameters/IdempotencyKey'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/StopDeliverInput' }
+      responses:
+        '200':
+          description: Delivered stop
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/DeliveryStopEnvelope' }
+        '403': { $ref: '#/components/responses/Error' }
+        '404': { $ref: '#/components/responses/Error' }
+        '409': { $ref: '#/components/responses/Error' }
+        '422': { $ref: '#/components/responses/Error' }
+  /api/v1/delivery-stops/{id}/failed:
+    parameters:
+      - { name: id, in: path, required: true, schema: { type: string, format: uuid } }
+    post:
+      tags: [delivery]
+      operationId: failStop
+      summary: Record a failed delivery attempt with mandatory reason and stock returns
+      description: Requires `orders.delivery.manage`, or `orders.delivery.execute` as the assigned driver. Marks the dispatch `delivery_failed` (freeing it for re-assignment) and posts return/damage stock adjustments.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/StopFailInput' }
+      responses:
+        '200':
+          description: Failed stop
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/DeliveryStopEnvelope' }
+        '403': { $ref: '#/components/responses/Error' }
+        '404': { $ref: '#/components/responses/Error' }
+        '409': { $ref: '#/components/responses/Error' }
+        '422': { $ref: '#/components/responses/Error' }
   /api/v1/quotations:
     get:
       tags: [quotations]
@@ -3907,6 +4161,7 @@ paths:
       summary: Start an upload and get a signed PUT link
       description: |
         Step 1 of 3. `product_image` (JPEG/PNG, ≤ 5 MB) requires `products.product.manage`;
+        `delivery_proof` and `delivery_signature` (JPEG/PNG, ≤ 5 MB) require `orders.delivery.execute` or `orders.delivery.manage`;
         `import` (CSV/XLSX, ≤ 10 MB) requires any import permission. Then:
         2. `PUT` the bytes to `url` with exactly the returned `headers` and `size_bytes` bytes
            (link valid 5 minutes, no bearer token);
@@ -4681,7 +4936,7 @@ components:
                 CUSTOMER_NOT_APPROVED, INVALID_TRANSITION, ORDER_LOCKED, LINE_IN_USE,
                 DUPLICATE_ORDER_TYPE, INSUFFICIENT_AVAILABLE_STOCK, QUOTATION_EXPIRED,
                 TRANSFER_ALREADY_PENDING, TRANSFER_NOT_ELIGIBLE, OVER_DISPATCH,
-                OVER_INVOICED, CONSOLIDATION_MISMATCH,
+                OVER_INVOICED, CONSOLIDATION_MISMATCH, DUPLICATE_DRIVER, DISPATCH_ALREADY_ASSIGNED,
                 PAYLOAD_TOO_LARGE, SERVICE_UNAVAILABLE, INTERNAL_ERROR.
             message: { type: string }
             details:
@@ -6550,6 +6805,267 @@ components:
         success: { type: boolean, const: true }
         data: { type: array, items: { $ref: '#/components/schemas/Dispatch' } }
         meta: { $ref: '#/components/schemas/PageMeta' }
+    DriverSummary:
+      type: object
+      required: [id, membership_id, name, phone, vehicle_number]
+      properties:
+        id: { type: string, format: uuid }
+        membership_id: { type: [string, 'null'], format: uuid }
+        name: { type: string }
+        phone: { type: string }
+        vehicle_number: { type: string }
+    Driver:
+      type: object
+      required: [id, membership_id, name, phone, vehicle_number, active, branches, created_at, updated_at, version]
+      properties:
+        id: { type: string, format: uuid }
+        membership_id: { type: [string, 'null'], format: uuid }
+        name: { type: string }
+        phone: { type: string }
+        vehicle_number: { type: string }
+        active: { type: boolean }
+        branches: { type: array, items: { $ref: '#/components/schemas/StockBranchRef' } }
+        created_at: { type: string, format: date-time }
+        updated_at: { type: string, format: date-time }
+        version: { type: integer }
+    CreateDriverInput:
+      type: object
+      required: [name, phone, branch_ids]
+      properties:
+        membership_id: { type: [string, 'null'], format: uuid }
+        name: { type: string, minLength: 1, maxLength: 120 }
+        phone: { type: string }
+        vehicle_number: { type: string, maxLength: 30 }
+        branch_ids: { type: array, minItems: 1, items: { type: string, format: uuid } }
+    UpdateDriverInput:
+      type: object
+      required: [version]
+      properties:
+        version: { type: integer }
+        membership_id: { type: [string, 'null'], format: uuid }
+        name: { type: [string, 'null'], minLength: 1, maxLength: 120 }
+        phone: { type: [string, 'null'] }
+        vehicle_number: { type: [string, 'null'], maxLength: 30 }
+        active: { type: [boolean, 'null'] }
+        branch_ids: { type: [array, 'null'], items: { type: string, format: uuid } }
+    DriverEnvelope:
+      type: object
+      required: [success, data]
+      properties:
+        success: { type: boolean, const: true }
+        data: { $ref: '#/components/schemas/Driver' }
+    DriverPageEnvelope:
+      type: object
+      required: [success, data, meta]
+      properties:
+        success: { type: boolean, const: true }
+        data: { type: array, items: { $ref: '#/components/schemas/Driver' } }
+        meta: { $ref: '#/components/schemas/PageMeta' }
+    DeliveryRunStopInput:
+      type: object
+      required: [dispatch_id]
+      properties:
+        dispatch_id: { type: string, format: uuid }
+        sequence: { type: [integer, 'null'], minimum: 1 }
+        cod_expected: { type: [string, 'null'] }
+        notes: { type: string, maxLength: 500 }
+    CreateDeliveryRunInput:
+      type: object
+      required: [branch_id, driver_id]
+      properties:
+        branch_id: { type: string, format: uuid }
+        driver_id: { type: string, format: uuid }
+        run_date: { type: [string, 'null'], format: date }
+        notes: { type: string, maxLength: 2000 }
+        stops: { type: array, maxItems: 200, items: { $ref: '#/components/schemas/DeliveryRunStopInput' } }
+    AddRunStopsInput:
+      type: object
+      required: [stops]
+      properties:
+        version: { type: [integer, 'null'] }
+        stops: { type: array, minItems: 1, maxItems: 200, items: { $ref: '#/components/schemas/DeliveryRunStopInput' } }
+    DeliveryReturnInput:
+      type: object
+      required: [variant_id, qty, reason]
+      properties:
+        variant_id: { type: string, format: uuid }
+        qty: { type: string }
+        reason: { type: string, enum: [returned, damaged] }
+    StopOutInput:
+      type: object
+      required: [version]
+      properties:
+        version: { type: integer }
+        notes: { type: string, maxLength: 500 }
+    StopDeliverInput:
+      type: object
+      required: [version]
+      properties:
+        version: { type: integer }
+        proof_file_id: { type: [string, 'null'], format: uuid }
+        signature_file_id: { type: [string, 'null'], format: uuid }
+        cod_collected: { type: [string, 'null'] }
+        cod_payment_mode_id: { type: [string, 'null'], format: uuid }
+        notes: { type: string, maxLength: 500 }
+        returns: { type: array, items: { $ref: '#/components/schemas/DeliveryReturnInput' } }
+        allow_negative_stock: { type: boolean }
+    StopFailInput:
+      type: object
+      required: [version, reason]
+      properties:
+        version: { type: integer }
+        reason: { type: string, minLength: 1, maxLength: 500 }
+        notes: { type: string, maxLength: 500 }
+        returns: { type: array, items: { $ref: '#/components/schemas/DeliveryReturnInput' } }
+        allow_negative_stock: { type: boolean }
+    DeliveryReturn:
+      type: object
+      required: [id, variant_id, sku, name, qty, reason, created_at]
+      properties:
+        id: { type: string, format: uuid }
+        variant_id: { type: string, format: uuid }
+        sku: { type: string }
+        name: { type: string }
+        qty: { type: string }
+        reason: { type: string, enum: [returned, damaged] }
+        created_at: { type: string, format: date-time }
+    DeliveryStop:
+      type: object
+      required: [id, run_id, sequence, status, dispatch_id, dispatch_number, dispatch_version, supply_status,
+        customer, ship_to, order_numbers, proof_file_id, signature_file_id, cod_expected, cod_collected,
+        cod_payment_mode, cod_payment_id, invoice_id, invoice_number, invoice_total, invoice_balance,
+        notes, failure_reason, out_at, delivered_at, updated_at, version]
+      properties:
+        id: { type: string, format: uuid }
+        run_id: { type: string, format: uuid }
+        sequence: { type: integer }
+        status: { type: string, enum: [pending, out, delivered, failed, returned] }
+        dispatch_id: { type: string, format: uuid }
+        dispatch_number: { type: string }
+        dispatch_version: { type: integer }
+        supply_status: { type: string, enum: [in_transit, supplied, delivery_failed, uncertain] }
+        customer: { $ref: '#/components/schemas/Ref' }
+        ship_to: { oneOf: [{ $ref: '#/components/schemas/OrderAddress' }, { type: 'null' }] }
+        order_numbers: { type: array, items: { type: string } }
+        proof_file_id: { type: [string, 'null'], format: uuid }
+        signature_file_id: { type: [string, 'null'], format: uuid }
+        cod_expected: { type: string }
+        cod_collected: { type: string }
+        cod_payment_mode: { oneOf: [{ $ref: '#/components/schemas/Ref' }, { type: 'null' }] }
+        cod_payment_id: { type: [string, 'null'], format: uuid }
+        invoice_id: { type: [string, 'null'], format: uuid }
+        invoice_number: { type: [string, 'null'] }
+        invoice_total: { type: [string, 'null'] }
+        invoice_balance: { type: [string, 'null'] }
+        notes: { type: string }
+        failure_reason: { type: string }
+        out_at: { type: [string, 'null'], format: date-time }
+        delivered_at: { type: [string, 'null'], format: date-time }
+        updated_at: { type: string, format: date-time }
+        version: { type: integer }
+        lines: { type: array, items: { $ref: '#/components/schemas/DispatchLine' } }
+        returns: { type: array, items: { $ref: '#/components/schemas/DeliveryReturn' } }
+    DeliveryStopEnvelope:
+      type: object
+      required: [success, data]
+      properties:
+        success: { type: boolean, const: true }
+        data: { $ref: '#/components/schemas/DeliveryStop' }
+    DeliveryRun:
+      type: object
+      required: [id, number, branch, business_entity_id, driver, run_date, status, notes, stop_count,
+        delivered_count, failed_count, created_by, started_at, completed_at, created_at, updated_at, version]
+      properties:
+        id: { type: string, format: uuid }
+        number: { type: string }
+        branch: { $ref: '#/components/schemas/StockBranchRef' }
+        business_entity_id: { type: string, format: uuid }
+        driver: { $ref: '#/components/schemas/DriverSummary' }
+        run_date: { type: string, format: date }
+        status: { type: string, enum: [planned, in_progress, completed, cancelled] }
+        notes: { type: string }
+        stop_count: { type: integer }
+        delivered_count: { type: integer }
+        failed_count: { type: integer }
+        created_by: { $ref: '#/components/schemas/Ref' }
+        started_at: { type: [string, 'null'], format: date-time }
+        completed_at: { type: [string, 'null'], format: date-time }
+        created_at: { type: string, format: date-time }
+        updated_at: { type: string, format: date-time }
+        version: { type: integer }
+        stops: { type: array, items: { $ref: '#/components/schemas/DeliveryStop' } }
+    DeliveryRunEnvelope:
+      type: object
+      required: [success, data]
+      properties:
+        success: { type: boolean, const: true }
+        data: { $ref: '#/components/schemas/DeliveryRun' }
+    DeliveryRunPageEnvelope:
+      type: object
+      required: [success, data, meta]
+      properties:
+        success: { type: boolean, const: true }
+        data: { type: array, items: { $ref: '#/components/schemas/DeliveryRun' } }
+        meta: { $ref: '#/components/schemas/PageMeta' }
+    SheetItemTotal:
+      type: object
+      required: [variant_id, sku, name, unit, total_qty, delivered_qty, returned_qty, damaged_qty]
+      properties:
+        variant_id: { type: string, format: uuid }
+        sku: { type: string }
+        name: { type: string }
+        unit:
+          type: object
+          required: [id, code]
+          properties:
+            id: { type: string, format: uuid }
+            code: { type: string }
+        total_qty: { type: string }
+        delivered_qty: { type: string }
+        returned_qty: { type: string }
+        damaged_qty: { type: string }
+    SheetSummary:
+      type: object
+      required: [total_stops, pending_stops, out_stops, delivered_stops, failed_stops,
+        total_cod_expected, total_cod_collected, item_totals]
+      properties:
+        total_stops: { type: integer }
+        pending_stops: { type: integer }
+        out_stops: { type: integer }
+        delivered_stops: { type: integer }
+        failed_stops: { type: integer }
+        total_cod_expected: { type: string }
+        total_cod_collected: { type: string }
+        item_totals: { type: array, items: { $ref: '#/components/schemas/SheetItemTotal' } }
+    DailySheet:
+      type: object
+      required: [run, summary]
+      properties:
+        run: { $ref: '#/components/schemas/DeliveryRun' }
+        summary: { $ref: '#/components/schemas/SheetSummary' }
+    DailySheetEnvelope:
+      type: object
+      required: [success, data]
+      properties:
+        success: { type: boolean, const: true }
+        data: { $ref: '#/components/schemas/DailySheet' }
+    MyDeliveryStop:
+      type: object
+      required: [run_id, run_number, run_date, run_status, branch, stop]
+      properties:
+        run_id: { type: string, format: uuid }
+        run_number: { type: string }
+        run_date: { type: string, format: date }
+        run_status: { type: string, enum: [planned, in_progress, completed, cancelled] }
+        branch: { $ref: '#/components/schemas/StockBranchRef' }
+        stop: { $ref: '#/components/schemas/DeliveryStop' }
+    MyDeliveryStopPageEnvelope:
+      type: object
+      required: [success, data, meta]
+      properties:
+        success: { type: boolean, const: true }
+        data: { type: array, items: { $ref: '#/components/schemas/MyDeliveryStop' } }
+        meta: { $ref: '#/components/schemas/PageMeta' }
     QuotationLine:
       type: object
       required: [id, position, variant_id, sku, name, hsn_code, unit, qty, unit_price, standard_price, price_source,
@@ -7311,7 +7827,7 @@ components:
       required: [id, kind, filename, content_type, size_bytes, status, width, height, created_at, confirmed_at]
       properties:
         id: { type: string, format: uuid }
-        kind: { type: string, enum: [product_image, import, export] }
+        kind: { type: string, enum: [product_image, import, export, delivery_proof, delivery_signature] }
         filename: { type: string, maxLength: 200 }
         content_type: { type: string, description: 'Declared type while pending; the detected type once ready.' }
         size_bytes: { type: integer, format: int64 }
@@ -7337,12 +7853,12 @@ components:
       required: [kind, filename, content_type, size_bytes]
       additionalProperties: false
       properties:
-        kind: { type: string, enum: [product_image, import] }
+        kind: { type: string, enum: [product_image, import, delivery_proof, delivery_signature] }
         filename: { type: string, maxLength: 200 }
         content_type:
           type: string
           description: |
-            product_image: `image/jpeg`, `image/png`. import: `text/csv`, the XLSX type, or what
+            product_image / delivery_proof / delivery_signature: `image/jpeg`, `image/png`. import: `text/csv`, the XLSX type, or what
             browsers commonly report for CSV (`application/vnd.ms-excel`, `text/plain`,
             `application/octet-stream`); the real type is detected at confirm.
         size_bytes: { type: integer, format: int64, minimum: 1, description: 'Exact size. ≤ 5 MB for images, ≤ 10 MB for imports.' }
