@@ -41,6 +41,30 @@ export const LEDGER_DOC_LABELS: Readonly<Record<string, string>> = {
   payment: 'Payment',
   credit_note: 'Credit note',
   refund: 'Refund',
+  invoice_reversal: 'Invoice reversal',
+  payment_reversal: 'Payment reversal',
+};
+
+export const PAYMENT_RECORD_STATUS: Readonly<Record<string, Label>> = {
+  recorded: { label: 'Recorded', tone: 'info' },
+  reconciled: { label: 'Reconciled', tone: 'success' },
+  cancelled: { label: 'Cancelled', tone: 'danger' },
+};
+
+export const CANCELLATION_STATUS: Readonly<Record<string, Label>> = {
+  requested: { label: 'Ready to approve', tone: 'info' },
+  review_required: { label: 'Supply review needed', tone: 'warning' },
+  approved: { label: 'Approved', tone: 'info' },
+  rejected: { label: 'Rejected', tone: 'danger' },
+  completed: { label: 'Cancelled', tone: 'success' },
+};
+
+export const AGEING_BUCKET_LABELS: Readonly<Record<string, string>> = {
+  current: 'Current',
+  days_1_30: '1–30 days',
+  days_31_60: '31–60 days',
+  days_61_90: '61–90 days',
+  days_90_plus: '90+ days',
 };
 
 export const MODE_TYPE_LABELS: Readonly<Record<string, string>> = {

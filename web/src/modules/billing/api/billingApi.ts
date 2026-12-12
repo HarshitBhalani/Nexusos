@@ -1,5 +1,14 @@
 import { z } from 'zod';
-import { apiGet, apiGetPage, apiSend, type Page } from '@/services/api';
+import {
+  apiClient,
+  apiGet,
+  apiGetPage,
+  apiSend,
+  pageMetaSchema,
+  parseEnvelope,
+  type Page,
+  type PageMeta,
+} from '@/services/api';
 
 /** Schemas and calls for POS sales, invoices, payment modes, till sessions and credit notes. */
 
@@ -81,6 +90,7 @@ export const invoiceSchema = z.object({
   doc_kind: z.string(),
   channel: z.string(),
   number: z.string().nullable(),
+  draft_ref: z.string().optional(),
   status: z.string(),
   business_entity_id: z.string(),
   branch: branchRefSchema,
@@ -105,6 +115,8 @@ export const invoiceSchema = z.object({
   counter_status: z.enum(COUNTER_STATUSES).nullable(),
   payment_status: z.string(),
   notes: z.string(),
+  discarded_at: z.string().nullable().optional(),
+  discard_reason: z.string().optional(),
   created_by: refSchema,
   finalised_at: z.string().nullable(),
   created_at: z.string(),
@@ -275,6 +287,9 @@ export type CreditNote = z.infer<typeof creditNoteSchema>;
 
 export const PAYMENT_SOURCES = ['pos_sale', 'receipt'] as const;
 
+export const PAYMENT_STATUS_VALUES = ['recorded', 'reconciled', 'cancelled'] as const;
+export type PaymentStatusValue = (typeof PAYMENT_STATUS_VALUES)[number];
+
 export const paymentSchema = z.object({
   id: z.string(),
   source: z.enum(PAYMENT_SOURCES),
@@ -289,8 +304,13 @@ export const paymentSchema = z.object({
   notes: z.string(),
   unallocated_amount: z.string(),
   status: z.string(),
+  reconciled_at: z.string().nullable().optional(),
+  reconcile_reference: z.string().optional(),
+  cancelled_at: z.string().nullable().optional(),
+  cancel_reason: z.string().optional(),
   created_by: refSchema,
   created_at: z.string(),
+  version: z.number().int().optional(),
   allocations: z
     .array(z.object({ invoice: refSchema, amount: z.string(), created_at: z.string() }))
     .optional(),
@@ -332,7 +352,14 @@ export const accountSummarySchema = z.object({
 });
 export type AccountSummary = z.infer<typeof accountSummarySchema>;
 
-export const LEDGER_DOC_TYPES = ['invoice', 'payment', 'credit_note', 'refund'] as const;
+export const LEDGER_DOC_TYPES = [
+  'invoice',
+  'payment',
+  'credit_note',
+  'refund',
+  'invoice_reversal',
+  'payment_reversal',
+] as const;
 
 export const ledgerLineSchema = z.object({
   id: z.string(),
@@ -367,6 +394,180 @@ export interface PaymentModeInput {
   version?: number;
 }
 
+export interface DraftLineInput {
+  order_id: string;
+  order_item_id: string;
+  qty: string;
+}
+
+export interface DraftInvoiceInput {
+  branch_id: string;
+  due_date?: string | null | undefined;
+  notes?: string | undefined;
+  lines: DraftLineInput[];
+}
+
+export interface DraftInvoicePatch {
+  version: number;
+  due_date?: string | null | undefined;
+  notes?: string | null | undefined;
+}
+
+export interface FinaliseInvoiceInput {
+  version: number;
+  override_credit_limit?: boolean | undefined;
+}
+
+export interface DiscardInvoiceInput {
+  version: number;
+  reason: string;
+}
+
+export const CANCELLATION_STATUSES = [
+  'requested',
+  'review_required',
+  'approved',
+  'rejected',
+  'completed',
+] as const;
+export type CancellationStatus = (typeof CANCELLATION_STATUSES)[number];
+
+export const invoiceCancellationSchema = z.object({
+  id: z.string(),
+  invoice_id: z.string(),
+  invoice_number: z.string().nullable(),
+  channel: z.string(),
+  branch: branchRefSchema,
+  customer: refSchema.nullable(),
+  customer_name: z.string(),
+  grand_total: z.string(),
+  reason: z.string(),
+  status: z.enum(CANCELLATION_STATUSES),
+  supply_facts_confirmed: z.record(z.string(), z.unknown()).nullable(),
+  decision_note: z.string(),
+  requested_by: refSchema,
+  requested_at: z.string(),
+  reviewed_by: refSchema.nullable(),
+  reviewed_at: z.string().nullable(),
+  approved_by: refSchema.nullable(),
+  approved_at: z.string().nullable(),
+  reversal_ledger_entry_id: z.string().nullable(),
+  completed_at: z.string().nullable(),
+  updated_at: z.string(),
+  version: z.number().int(),
+});
+export type InvoiceCancellation = z.infer<typeof invoiceCancellationSchema>;
+
+export interface CancelInvoiceRequestInput {
+  version: number;
+  reason: string;
+}
+
+export interface ReviewCancellationInput {
+  version: number;
+  decision_note?: string | undefined;
+  supply_facts_confirmed: Record<string, boolean | string>;
+}
+
+export interface DecisionCancellationInput {
+  version: number;
+  reason?: string | undefined;
+}
+
+export interface AllocatePaymentInput {
+  version: number;
+  allocations: { invoice_id: string; amount: string }[];
+}
+
+export interface CancelPaymentInput {
+  version: number;
+  reason: string;
+}
+
+export interface ReconcilePaymentsInput {
+  reference?: string | undefined;
+  items: { payment_id: string; version: number; reference?: string | undefined }[];
+}
+
+export const reconcileResultSchema = z.object({
+  payments: z.array(paymentSchema),
+});
+export type ReconcileResult = z.infer<typeof reconcileResultSchema>;
+
+export interface StandaloneRefundInput {
+  customer_id: string;
+  branch_id: string;
+  payment_mode_id: string;
+  payment_id?: string | null | undefined;
+  amount: string;
+  refund_date?: string | null | undefined;
+  reference?: string | undefined;
+  reason: string;
+}
+
+export const customerRefundSchema = z.object({
+  id: z.string(),
+  credit_note_id: z.string().nullable().optional(),
+  payment: refSchema.nullable().optional(),
+  branch: branchRefSchema,
+  customer: refSchema.nullable(),
+  payment_mode: refSchema,
+  amount: z.string(),
+  refund_date: z.string(),
+  reference: z.string(),
+  reason: z.string(),
+  created_by: refSchema,
+  created_at: z.string(),
+});
+export type CustomerRefund = z.infer<typeof customerRefundSchema>;
+
+export const ageingBucketsSchema = z.object({
+  current: z.string(),
+  days_1_30: z.string(),
+  days_31_60: z.string(),
+  days_61_90: z.string(),
+  days_90_plus: z.string(),
+  total_due: z.string(),
+});
+export type AgeingBuckets = z.infer<typeof ageingBucketsSchema>;
+
+export const customerAgeingRowSchema = ageingBucketsSchema.extend({
+  customer: refSchema,
+  group: refSchema.nullable().optional(),
+  invoice_count: z.number().int(),
+  opening_balance: z.string(),
+  unallocated_payments: z.string(),
+  outstanding: z.string(),
+});
+export type CustomerAgeingRow = z.infer<typeof customerAgeingRowSchema>;
+
+export const ageingReportSchema = z.object({
+  as_of: z.string(),
+  totals: ageingBucketsSchema,
+  customers: z.array(customerAgeingRowSchema),
+});
+export type AgeingReport = z.infer<typeof ageingReportSchema>;
+
+export const ageingInvoiceSchema = z.object({
+  id: z.string(),
+  number: z.string(),
+  branch: refSchema,
+  invoice_date: z.string(),
+  due_date: z.string().nullable(),
+  days_past_due: z.number().int(),
+  bucket: z.string(),
+  grand_total: z.string(),
+  amount_due: z.string(),
+});
+export type AgeingInvoice = z.infer<typeof ageingInvoiceSchema>;
+
+export const customerAgeingSchema = z.object({
+  as_of: z.string(),
+  summary: customerAgeingRowSchema,
+  invoices: z.array(ageingInvoiceSchema),
+});
+export type CustomerAgeing = z.infer<typeof customerAgeingSchema>;
+
 const id = (value: string) => encodeURIComponent(value);
 const withKey = (key: string) => ({ headers: { 'Idempotency-Key': key } });
 
@@ -390,11 +591,35 @@ export const billingApi = {
   /** One key per distinct receipt, so a retry is never recorded twice. */
   recordReceipt: (input: ReceiptInput, idempotencyKey: string): Promise<Payment> =>
     apiSend('POST', '/api/v1/payments', input, paymentSchema, withKey(idempotencyKey)),
+  allocatePayment: (paymentId: string, input: AllocatePaymentInput): Promise<Payment> =>
+    apiSend('POST', `/api/v1/payments/${id(paymentId)}/allocate`, input, paymentSchema),
+  cancelPayment: (paymentId: string, input: CancelPaymentInput): Promise<Payment> =>
+    apiSend('POST', `/api/v1/payments/${id(paymentId)}/cancel`, input, paymentSchema),
+  reconcilePayments: (input: ReconcilePaymentsInput): Promise<ReconcileResult> =>
+    apiSend('POST', '/api/v1/payments/reconcile', input, reconcileResultSchema),
+
+  refunds: (params: Record<string, string>): Promise<Page<CustomerRefund>> =>
+    apiGetPage('/api/v1/refunds', customerRefundSchema, params),
+  refund: (refundId: string): Promise<CustomerRefund> =>
+    apiGet(`/api/v1/refunds/${id(refundId)}`, customerRefundSchema),
+  issueRefund: (input: StandaloneRefundInput, idempotencyKey: string): Promise<CustomerRefund> =>
+    apiSend('POST', '/api/v1/refunds', input, customerRefundSchema, withKey(idempotencyKey)),
 
   account: (customerId: string): Promise<AccountSummary> =>
     apiGet(`/api/v1/customers/${id(customerId)}/account`, accountSummarySchema),
   ledger: (customerId: string, params: Record<string, string>): Promise<Statement> =>
     apiGet(`/api/v1/customers/${id(customerId)}/ledger`, statementSchema, { params }),
+  customerAgeing: (customerId: string, params?: Record<string, string>): Promise<CustomerAgeing> =>
+    apiGet(`/api/v1/customers/${id(customerId)}/ageing`, customerAgeingSchema, { params }),
+  ageingPage: async (
+    params: Record<string, string>,
+  ): Promise<{ report: AgeingReport; meta: PageMeta }> => {
+    const response = await apiClient.get<unknown>('/api/v1/receivables/ageing', { params });
+    const report = parseEnvelope(response, ageingReportSchema);
+    const body = response.data as { meta?: unknown } | null;
+    const meta = pageMetaSchema.parse(body?.meta);
+    return { report, meta };
+  },
 
   quote: (input: QuoteInput): Promise<Quote> =>
     apiSend('POST', '/api/v1/pos/quote', input, quoteSchema),
@@ -406,6 +631,64 @@ export const billingApi = {
     apiGetPage('/api/v1/invoices', invoiceSchema, params),
   invoice: (invoiceId: string): Promise<InvoiceDetail> =>
     apiGet(`/api/v1/invoices/${id(invoiceId)}`, invoiceDetailSchema),
+  createDraftInvoice: (input: DraftInvoiceInput): Promise<InvoiceDetail> =>
+    apiSend('POST', '/api/v1/invoices', input, invoiceDetailSchema),
+  updateDraftInvoice: (invoiceId: string, input: DraftInvoicePatch): Promise<InvoiceDetail> =>
+    apiSend('PATCH', `/api/v1/invoices/${id(invoiceId)}`, input, invoiceDetailSchema),
+  finaliseInvoice: (
+    invoiceId: string,
+    input: FinaliseInvoiceInput,
+    idempotencyKey: string,
+  ): Promise<InvoiceDetail> =>
+    apiSend(
+      'POST',
+      `/api/v1/invoices/${id(invoiceId)}/finalise`,
+      input,
+      invoiceDetailSchema,
+      withKey(idempotencyKey),
+    ),
+  discardInvoice: (invoiceId: string, input: DiscardInvoiceInput): Promise<InvoiceDetail> =>
+    apiSend('POST', `/api/v1/invoices/${id(invoiceId)}/discard`, input, invoiceDetailSchema),
+  requestCancellation: (
+    invoiceId: string,
+    input: CancelInvoiceRequestInput,
+  ): Promise<InvoiceCancellation> =>
+    apiSend('POST', `/api/v1/invoices/${id(invoiceId)}/cancel`, input, invoiceCancellationSchema),
+
+  cancellations: (params: Record<string, string>): Promise<Page<InvoiceCancellation>> =>
+    apiGetPage('/api/v1/invoice-cancellations', invoiceCancellationSchema, params),
+  cancellation: (cancellationId: string): Promise<InvoiceCancellation> =>
+    apiGet(`/api/v1/invoice-cancellations/${id(cancellationId)}`, invoiceCancellationSchema),
+  reviewCancellation: (
+    cancellationId: string,
+    input: ReviewCancellationInput,
+  ): Promise<InvoiceCancellation> =>
+    apiSend(
+      'POST',
+      `/api/v1/invoice-cancellations/${id(cancellationId)}/review`,
+      input,
+      invoiceCancellationSchema,
+    ),
+  approveCancellation: (
+    cancellationId: string,
+    input: DecisionCancellationInput,
+  ): Promise<InvoiceCancellation> =>
+    apiSend(
+      'POST',
+      `/api/v1/invoice-cancellations/${id(cancellationId)}/approve`,
+      input,
+      invoiceCancellationSchema,
+    ),
+  rejectCancellation: (
+    cancellationId: string,
+    input: DecisionCancellationInput,
+  ): Promise<InvoiceCancellation> =>
+    apiSend(
+      'POST',
+      `/api/v1/invoice-cancellations/${id(cancellationId)}/reject`,
+      input,
+      invoiceCancellationSchema,
+    ),
 
   currentSession: (branchId: string): Promise<PosSessionDetail | null> =>
     apiGet('/api/v1/pos/sessions/current', posSessionDetailSchema.nullable(), {
@@ -465,6 +748,13 @@ export const billingKeys = {
   quote: (input: QuoteInput) => ['billing', 'quote', input] as const,
   invoices: (params: Record<string, string>) => ['billing', 'invoices', params] as const,
   invoice: (invoiceId: string) => ['billing', 'invoice', invoiceId] as const,
+  cancellations: (params: Record<string, string>) => ['billing', 'cancellations', params] as const,
+  cancellation: (cancellationId: string) => ['billing', 'cancellation', cancellationId] as const,
+  refunds: (params: Record<string, string>) => ['billing', 'refunds', params] as const,
+  refund: (refundId: string) => ['billing', 'refund', refundId] as const,
+  ageing: (params: Record<string, string>) => ['billing', 'ageing', params] as const,
+  customerAgeing: (customerId: string, params: Record<string, string>) =>
+    ['billing', 'customer-ageing', customerId, params] as const,
   currentSession: (branchId: string) => ['billing', 'session', 'current', branchId] as const,
   session: (sessionId: string) => ['billing', 'session', sessionId] as const,
   sessions: (params: Record<string, string>) => ['billing', 'sessions', params] as const,
@@ -486,8 +776,14 @@ export const BILLING_PERM = {
   creditNote: 'billing.credit_note.create',
   creditOverride: 'billing.credit.override',
   invoiceView: 'billing.invoice.view',
+  invoiceManage: 'billing.invoice.manage',
+  invoiceCancel: 'billing.invoice.cancel',
+  invoiceReview: 'billing.invoice.review',
   paymentView: 'billing.payment.view',
   paymentRecord: 'billing.payment.record',
+  paymentCancel: 'billing.payment.cancel',
+  paymentReconcile: 'billing.payment.reconcile',
   paymentModeManage: 'billing.payment_mode.manage',
+  refundCreate: 'billing.refund.create',
   ledgerView: 'receivables.ledger.view',
 } as const;
