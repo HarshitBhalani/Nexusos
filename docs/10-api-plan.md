@@ -94,6 +94,8 @@ State changes are explicit action endpoints, not generic PATCH of `status`:
 **Search**
 `GET /search?q=&types=` · `GET /search/recent` · `POST /search/recent` · `DELETE /search/recent/{id}` · `DELETE /search/recent`
 
+**As built (9B):** Read-only permission- and branch-scoped search across `customers`, `products`, `orders`, `invoices`, `payments`, `team`, and `branches`, with per-user `recent_searches` upsert (`max 20` retained).
+
 **Printing**
 `CRUD /print-templates` · `POST /print-templates/{id}/duplicate|set-default` · `GET /print-templates/{id}/versions` · `GET /print/render/{doc_type}/{id}?template=` (HTML) · `GET /print/pdf/{doc_type}/{id}`
 

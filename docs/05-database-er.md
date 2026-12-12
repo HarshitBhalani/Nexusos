@@ -258,6 +258,7 @@ Customer outstanding = `SUM(debit − credit)` from `ledger_entries` (cached in 
 | `notifications` | user_id, seq BIGSERIAL, type, severity, title, body, entity_type, entity_id, link, dedupe_key, read_at, archived_at. UNIQUE(tenant_id, user_id, dedupe_key) |
 | `notification_preferences` | `(tenant_id, user_id, event_type)` PK; `in_app`, `push`, `email` flags |
 | `notification_devices` | user_id, fcm_token UNIQUE, platform, device_name, last_seen_at, revoked_at |
+| `recent_searches` | `(tenant_id, user_id, lower(query))` unique upsert, `types`, `entity_type`, `entity_id`, `label`, `link`, capped per user (plus `pg_trgm` GIN indexes on orders/invoices/payments/branches) |
 | `print_templates` | doc_type, paper (`a4p`,`a4l`,`t58`,`t80`), name, is_default, current_version |
 | `print_template_versions` | template_id, version, config JSONB, created_by |
 | `files` | kind (`product_image`,`import`,`export`), filename, content_type (detected at confirm), size_bytes, storage_key (CHECK = `tenants/{tenant_id}/{kind}/{id}`), status (`pending`,`ready`), sha256, width, height (images), created_by, confirmed_at. CHECK ready ⇔ confirmed_at and sha256 set |

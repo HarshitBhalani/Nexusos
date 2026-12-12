@@ -77,6 +77,8 @@ tags:
     description: Operational, GST, receivables and inventory reporting plus async CSV/XLSX exports
   - name: notifications
     description: In-app notifications, preferences, FCM device tokens, outbox relay and SSE event streams
+  - name: search
+    description: Permission- and branch-scoped global search across tenant records plus per-user recent searches
   - name: tax
     description: GST rule sets and tax evaluation (R6–R8)
   - name: files
@@ -5269,6 +5271,66 @@ paths:
               schema: { type: string }
         '422': { $ref: '#/components/responses/Error' }
 
+  /api/v1/search:
+    get:
+      tags: [search]
+      operationId: globalSearch
+      summary: Global permission- and branch-scoped search
+      parameters:
+        - { name: q, in: query, schema: { type: string } }
+        - { name: types, in: query, schema: { type: string, description: 'Comma-separated list: customers,products,orders,invoices,payments,team,branches' } }
+        - { name: limit, in: query, schema: { type: integer, minimum: 1, maximum: 50 } }
+      responses:
+        '200':
+          description: Matching hits grouped and ranked by relevance
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/SearchResultEnvelope' }
+        '422': { $ref: '#/components/responses/Error' }
+  /api/v1/search/recent:
+    get:
+      tags: [search]
+      operationId: listRecentSearches
+      summary: List caller recent searches (up to 15)
+      responses:
+        '200':
+          description: Recent searches
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/RecentSearchListEnvelope' }
+    post:
+      tags: [search]
+      operationId: addRecentSearch
+      summary: Save or bump a recent search query
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/RecentSearchInput' }
+      responses:
+        '201':
+          description: Saved recent search
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/RecentSearchEnvelope' }
+        '422': { $ref: '#/components/responses/Error' }
+    delete:
+      tags: [search]
+      operationId: clearRecentSearches
+      summary: Clear all recent searches for the caller
+      responses:
+        '204': { description: Deleted }
+  /api/v1/search/recent/{id}:
+    parameters:
+      - { name: id, in: path, required: true, schema: { type: string, format: uuid } }
+    delete:
+      tags: [search]
+      operationId: deleteRecentSearch
+      summary: Delete a single recent search entry
+      responses:
+        '204': { description: Deleted }
+        '404': { $ref: '#/components/responses/Error' }
+
   /api/v1/price-groups:
     get:
       tags: [pricing]
@@ -9592,3 +9654,60 @@ components:
       properties:
         success: { type: boolean, const: true }
         data: { $ref: '#/components/schemas/NotificationDevice' }
+    SearchHit:
+      type: object
+      required: [type, id, title, subtitle, link]
+      properties:
+        type: { type: string, enum: [customers, products, orders, invoices, payments, team, branches] }
+        id: { type: string }
+        title: { type: string }
+        subtitle: { type: string }
+        status: { type: string }
+        link: { type: string }
+    SearchResult:
+      type: object
+      required: [query, types, hits]
+      properties:
+        query: { type: string }
+        types: { type: array, items: { type: string } }
+        hits: { type: array, items: { $ref: '#/components/schemas/SearchHit' } }
+    SearchResultEnvelope:
+      type: object
+      required: [success, data]
+      properties:
+        success: { type: boolean, const: true }
+        data: { $ref: '#/components/schemas/SearchResult' }
+    RecentSearch:
+      type: object
+      required: [id, query, types, created_at]
+      properties:
+        id: { type: string, format: uuid }
+        query: { type: string }
+        types: { type: array, items: { type: string } }
+        entity_type: { type: string }
+        entity_id: { type: [string, 'null'], format: uuid }
+        label: { type: string }
+        link: { type: string }
+        created_at: { type: string, format: date-time }
+    RecentSearchInput:
+      type: object
+      required: [query]
+      properties:
+        query: { type: string, minLength: 1, maxLength: 120 }
+        types: { type: array, items: { type: string } }
+        entity_type: { type: string }
+        entity_id: { type: [string, 'null'], format: uuid }
+        label: { type: string, maxLength: 200 }
+        link: { type: string, maxLength: 300 }
+    RecentSearchEnvelope:
+      type: object
+      required: [success, data]
+      properties:
+        success: { type: boolean, const: true }
+        data: { $ref: '#/components/schemas/RecentSearch' }
+    RecentSearchListEnvelope:
+      type: object
+      required: [success, data]
+      properties:
+        success: { type: boolean, const: true }
+        data: { type: array, items: { $ref: '#/components/schemas/RecentSearch' } }
