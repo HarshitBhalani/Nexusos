@@ -46,6 +46,9 @@ export function PlatformLayout() {
 
   return (
     <Layout style={{ minHeight: '100vh' }}>
+      <a href="#platform-main-content" className="nx-skip-link">
+        Skip to content
+      </a>
       <Layout.Sider
         width={220}
         theme="light"
@@ -56,15 +59,17 @@ export function PlatformLayout() {
             NexusOS Platform
           </Link>
         </div>
-        <Menu
-          mode="inline"
-          selectedKeys={[selected]}
-          items={PLATFORM_NAV}
-          onClick={({ key }) => {
-            void navigate(key);
-          }}
-          style={{ borderInlineEnd: 'none' }}
-        />
+        <nav aria-label="Platform navigation">
+          <Menu
+            mode="inline"
+            selectedKeys={[selected]}
+            items={PLATFORM_NAV}
+            onClick={({ key }) => {
+              void navigate(key);
+            }}
+            style={{ borderInlineEnd: 'none' }}
+          />
+        </nav>
       </Layout.Sider>
       <Layout>
         <Layout.Header
@@ -92,7 +97,11 @@ export function PlatformLayout() {
             <UserMenu />
           </Flex>
         </Layout.Header>
-        <Layout.Content style={{ padding: 24, maxWidth: 1320, width: '100%', margin: '0 auto' }}>
+        <Layout.Content
+          id="platform-main-content"
+          tabIndex={-1}
+          style={{ padding: 24, maxWidth: 1320, width: '100%', margin: '0 auto' }}
+        >
           <Outlet />
         </Layout.Content>
       </Layout>
