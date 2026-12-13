@@ -24,6 +24,7 @@ import (
 	"github.com/nexusos/nexusos/server/internal/access"
 	"github.com/nexusos/nexusos/server/internal/auth"
 	"github.com/nexusos/nexusos/server/internal/middleware"
+	"github.com/nexusos/nexusos/server/internal/modules/auditlog"
 	"github.com/nexusos/nexusos/server/internal/modules/billing"
 	"github.com/nexusos/nexusos/server/internal/modules/catalog"
 	"github.com/nexusos/nexusos/server/internal/modules/customers"
@@ -36,6 +37,7 @@ import (
 	"github.com/nexusos/nexusos/server/internal/modules/onboarding"
 	"github.com/nexusos/nexusos/server/internal/modules/orders"
 	"github.com/nexusos/nexusos/server/internal/modules/org"
+	"github.com/nexusos/nexusos/server/internal/modules/platform"
 	"github.com/nexusos/nexusos/server/internal/modules/pricing"
 	"github.com/nexusos/nexusos/server/internal/modules/printing"
 	"github.com/nexusos/nexusos/server/internal/modules/receivables"
@@ -177,6 +179,9 @@ func newApp(t *testing.T, policy identity.Policy) *app {
 	finSvc := finance.NewService(txm, nil)
 	notifSvc := notifications.NewService(txm, nil, events.NewRedisBus(rdb), log,
 		notifications.WithHeartbeat(150*time.Millisecond))
+	platformHandler := platform.NewHandler(platform.NewService(platform.Deps{
+		Tx: txm, Pool: db, Redis: rdb, Log: log, StartedAt: time.Now().UTC(),
+	}), log, requirePerm)
 	router := httpserver.NewRouter(httpserver.Deps{
 		Log: log, RequestTimeout: 10 * time.Second, System: sys,
 		AllowedOrigins: []string{"http://localhost:5173"},
@@ -208,7 +213,10 @@ func newApp(t *testing.T, policy identity.Policy) *app {
 			notifications.NewHandler(notifSvc, log),
 			search.NewHandler(search.NewService(txm), log),
 			printing.NewHandler(printing.NewService(txm), log, requirePerm),
+			auditlog.NewHandler(auditlog.NewService(txm), log, requirePerm),
+			platformHandler,
 		},
+		Platform: []httpserver.PlatformModule{platformHandler},
 	})
 	srv := httptest.NewServer(router)
 	t.Cleanup(srv.Close)
