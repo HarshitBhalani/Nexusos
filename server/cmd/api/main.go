@@ -22,6 +22,7 @@ import (
 	"github.com/nexusos/nexusos/server/internal/access"
 	"github.com/nexusos/nexusos/server/internal/auth"
 	"github.com/nexusos/nexusos/server/internal/middleware"
+	"github.com/nexusos/nexusos/server/internal/modules/auditlog"
 	"github.com/nexusos/nexusos/server/internal/modules/billing"
 	"github.com/nexusos/nexusos/server/internal/modules/catalog"
 	"github.com/nexusos/nexusos/server/internal/modules/customers"
@@ -34,6 +35,7 @@ import (
 	"github.com/nexusos/nexusos/server/internal/modules/onboarding"
 	"github.com/nexusos/nexusos/server/internal/modules/orders"
 	"github.com/nexusos/nexusos/server/internal/modules/org"
+	"github.com/nexusos/nexusos/server/internal/modules/platform"
 	"github.com/nexusos/nexusos/server/internal/modules/pricing"
 	"github.com/nexusos/nexusos/server/internal/modules/printing"
 	"github.com/nexusos/nexusos/server/internal/modules/receivables"
@@ -122,6 +124,8 @@ func run() error {
 	}
 	queue := asynq.NewClient(redisOpt)
 	defer func() { _ = queue.Close() }()
+	inspector := asynq.NewInspector(redisOpt)
+	defer func() { _ = inspector.Close() }()
 
 	if cfg.Storage.Ephemeral {
 		log.Warn("STORAGE_SIGNING_KEY not set: using a generated key; file links won't survive a restart")
@@ -149,6 +153,9 @@ func run() error {
 	// R8: only signed-off GST rules run in production.
 	taxesSvc := taxes.NewService(txm, cfg.Env == config.EnvProduction)
 	billingSvc := billing.NewService(txm, taxesSvc, pricingSvc)
+	platformHandler := platform.NewHandler(platform.NewService(platform.Deps{
+		Tx: txm, Pool: pool, Redis: rdb, Inspector: inspector, Log: log, StartedAt: time.Now().UTC(),
+	}), log, requirePerm)
 	router := httpserver.NewRouter(httpserver.Deps{
 		Log:            log,
 		AllowedOrigins: cfg.CORSAllowedOrigins,
@@ -184,7 +191,10 @@ func run() error {
 			notifications.NewHandler(notifSvc, log),
 			search.NewHandler(search.NewService(txm), log),
 			printing.NewHandler(printing.NewService(txm), log, requirePerm),
+			auditlog.NewHandler(auditlog.NewService(txm), log, requirePerm),
+			platformHandler,
 		},
+		Platform: []httpserver.PlatformModule{platformHandler},
 	})
 
 	log.Info("starting", "version", buildinfo.Version, "commit", buildinfo.Commit,
