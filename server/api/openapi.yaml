@@ -81,6 +81,10 @@ tags:
     description: Permission- and branch-scoped global search across tenant records plus per-user recent searches
   - name: printing
     description: Print templates, version history, HTML preview rendering and headless Chromium PDF generation
+  - name: audit
+    description: Tenant audit log viewer
+  - name: platform
+    description: Platform administrator console, tenant suspension, onboarding monitoring, support access grants (A13) and health
   - name: tax
     description: GST rule sets and tax evaluation (R6–R8)
   - name: files
@@ -5504,6 +5508,253 @@ paths:
         '422': { $ref: '#/components/responses/Error' }
         '503': { $ref: '#/components/responses/Error' }
 
+  # ─────────────────────────────── Audit & Platform ───────────────────────────
+  /api/v1/audit-logs:
+    get:
+      tags: [audit]
+      operationId: listAuditLogs
+      summary: Query tenant audit logs
+      description: 'Requires `audit.log.view`. Strictly scoped to the active tenant (or via approved `X-Support-Grant-ID`).'
+      parameters:
+        - { $ref: '#/components/parameters/Page' }
+        - { $ref: '#/components/parameters/PageSize' }
+        - { $ref: '#/components/parameters/Q' }
+        - { name: sort, in: query, schema: { type: string, default: -occurred_at } }
+        - { name: entity_type, in: query, schema: { type: string } }
+        - { name: entity_id, in: query, schema: { type: string, format: uuid } }
+        - { name: actor, in: query, schema: { type: string, description: 'Actor UUID, name, or email substring' } }
+        - { name: actor_id, in: query, schema: { type: string, format: uuid } }
+        - { name: actor_type, in: query, schema: { type: string } }
+        - { name: action, in: query, schema: { type: string } }
+        - { name: from, in: query, schema: { type: string, description: 'YYYY-MM-DD or RFC3339 timestamp' } }
+        - { name: to, in: query, schema: { type: string, description: 'YYYY-MM-DD (inclusive) or RFC3339 timestamp' } }
+      responses:
+        '200':
+          description: Audit log entries
+          content: { application/json: { schema: { $ref: '#/components/schemas/AuditLogListEnvelope' } } }
+        '403': { $ref: '#/components/responses/Error' }
+        '422': { $ref: '#/components/responses/Error' }
+
+  /api/v1/support-access:
+    get:
+      tags: [platform]
+      operationId: listTenantSupportAccess
+      summary: List support access requests for the active tenant
+      description: 'Requires `tenant.settings.view`.'
+      parameters:
+        - { $ref: '#/components/parameters/Page' }
+        - { $ref: '#/components/parameters/PageSize' }
+        - { $ref: '#/components/parameters/Q' }
+        - { name: status, in: query, schema: { type: string } }
+      responses:
+        '200':
+          description: Support access grants
+          content: { application/json: { schema: { $ref: '#/components/schemas/SupportGrantListEnvelope' } } }
+        '403': { $ref: '#/components/responses/Error' }
+  /api/v1/support-access/{id}/approve:
+    parameters: [{ $ref: '#/components/parameters/Id' }]
+    post:
+      tags: [platform]
+      operationId: approveSupportAccess
+      summary: Approve a pending platform support access request
+      description: 'Requires `tenant.settings.manage` (disallowed inside support sessions).'
+      requestBody:
+        content: { application/json: { schema: { $ref: '#/components/schemas/ApproveSupportInput' } } }
+      responses:
+        '200':
+          description: Approved grant
+          content: { application/json: { schema: { $ref: '#/components/schemas/SupportGrantEnvelope' } } }
+        '403': { $ref: '#/components/responses/Error' }
+        '404': { $ref: '#/components/responses/Error' }
+        '409': { $ref: '#/components/responses/Error' }
+        '422': { $ref: '#/components/responses/Error' }
+  /api/v1/support-access/{id}/reject:
+    parameters: [{ $ref: '#/components/parameters/Id' }]
+    post:
+      tags: [platform]
+      operationId: rejectSupportAccess
+      summary: Reject a pending platform support access request
+      description: 'Requires `tenant.settings.manage`.'
+      requestBody:
+        content: { application/json: { schema: { $ref: '#/components/schemas/DecisionSupportInput' } } }
+      responses:
+        '200':
+          description: Rejected grant
+          content: { application/json: { schema: { $ref: '#/components/schemas/SupportGrantEnvelope' } } }
+        '403': { $ref: '#/components/responses/Error' }
+        '404': { $ref: '#/components/responses/Error' }
+        '409': { $ref: '#/components/responses/Error' }
+  /api/v1/support-access/{id}/revoke:
+    parameters: [{ $ref: '#/components/parameters/Id' }]
+    post:
+      tags: [platform]
+      operationId: revokeSupportAccess
+      summary: Revoke an active approved support access grant
+      description: 'Requires `tenant.settings.manage`.'
+      requestBody:
+        content: { application/json: { schema: { $ref: '#/components/schemas/DecisionSupportInput' } } }
+      responses:
+        '200':
+          description: Revoked grant
+          content: { application/json: { schema: { $ref: '#/components/schemas/SupportGrantEnvelope' } } }
+        '403': { $ref: '#/components/responses/Error' }
+        '404': { $ref: '#/components/responses/Error' }
+        '409': { $ref: '#/components/responses/Error' }
+
+  /api/v1/platform/tenants:
+    get:
+      tags: [platform]
+      operationId: listPlatformTenants
+      summary: Platform tenant directory (metadata and counts only)
+      description: 'Requires active `is_platform_admin`.'
+      parameters:
+        - { $ref: '#/components/parameters/Page' }
+        - { $ref: '#/components/parameters/PageSize' }
+        - { $ref: '#/components/parameters/Q' }
+        - { name: status, in: query, schema: { type: string } }
+        - { name: sort, in: query, schema: { type: string, default: -created_at } }
+      responses:
+        '200':
+          description: Tenant directory page
+          content: { application/json: { schema: { $ref: '#/components/schemas/PlatformTenantListEnvelope' } } }
+        '403': { $ref: '#/components/responses/Error' }
+  /api/v1/platform/tenants/{id}:
+    parameters: [{ $ref: '#/components/parameters/Id' }]
+    get:
+      tags: [platform]
+      operationId: getPlatformTenant
+      summary: Get tenant metadata, onboarding steps and recent platform audit activity
+      responses:
+        '200':
+          description: Tenant detail metadata
+          content: { application/json: { schema: { $ref: '#/components/schemas/PlatformTenantDetailEnvelope' } } }
+        '403': { $ref: '#/components/responses/Error' }
+        '404': { $ref: '#/components/responses/Error' }
+  /api/v1/platform/tenants/{id}/suspend:
+    parameters: [{ $ref: '#/components/parameters/Id' }]
+    post:
+      tags: [platform]
+      operationId: suspendPlatformTenant
+      summary: Suspend a tenant and invalidate cached session access
+      requestBody:
+        required: true
+        content: { application/json: { schema: { $ref: '#/components/schemas/SuspendTenantInput' } } }
+      responses:
+        '200':
+          description: Suspended tenant
+          content: { application/json: { schema: { $ref: '#/components/schemas/PlatformTenantDetailEnvelope' } } }
+        '403': { $ref: '#/components/responses/Error' }
+        '404': { $ref: '#/components/responses/Error' }
+        '409': { $ref: '#/components/responses/Error' }
+        '422': { $ref: '#/components/responses/Error' }
+  /api/v1/platform/tenants/{id}/resume:
+    parameters: [{ $ref: '#/components/parameters/Id' }]
+    post:
+      tags: [platform]
+      operationId: resumePlatformTenant
+      summary: Resume a suspended tenant
+      requestBody:
+        content: { application/json: { schema: { $ref: '#/components/schemas/SuspendTenantInput' } } }
+      responses:
+        '200':
+          description: Resumed tenant
+          content: { application/json: { schema: { $ref: '#/components/schemas/PlatformTenantDetailEnvelope' } } }
+        '403': { $ref: '#/components/responses/Error' }
+        '404': { $ref: '#/components/responses/Error' }
+        '409': { $ref: '#/components/responses/Error' }
+  /api/v1/platform/onboarding:
+    get:
+      tags: [platform]
+      operationId: listPlatformOnboarding
+      summary: Platform onboarding pipeline and stalled-tenant summary
+      parameters:
+        - { $ref: '#/components/parameters/Page' }
+        - { $ref: '#/components/parameters/PageSize' }
+        - { $ref: '#/components/parameters/Q' }
+        - { name: stalled_only, in: query, schema: { type: boolean, default: false } }
+        - { name: status, in: query, schema: { type: string } }
+      responses:
+        '200':
+          description: Onboarding pipeline summary and page
+          content: { application/json: { schema: { $ref: '#/components/schemas/PlatformOnboardingEnvelope' } } }
+        '403': { $ref: '#/components/responses/Error' }
+  /api/v1/platform/support-access:
+    get:
+      tags: [platform]
+      operationId: listPlatformSupportAccess
+      summary: List support access grants requested by the signed-in platform admin
+      parameters:
+        - { $ref: '#/components/parameters/Page' }
+        - { $ref: '#/components/parameters/PageSize' }
+        - { $ref: '#/components/parameters/Q' }
+        - { name: tenant_id, in: query, schema: { type: string, format: uuid } }
+        - { name: status, in: query, schema: { type: string } }
+      responses:
+        '200':
+          description: Support access grants
+          content: { application/json: { schema: { $ref: '#/components/schemas/SupportGrantListEnvelope' } } }
+        '403': { $ref: '#/components/responses/Error' }
+    post:
+      tags: [platform]
+      operationId: requestSupportAccess
+      summary: Request time-boxed (1-24h) tenant support access (Decision A13)
+      requestBody:
+        required: true
+        content: { application/json: { schema: { $ref: '#/components/schemas/RequestSupportInput' } } }
+      responses:
+        '201':
+          description: Support access request created
+          content: { application/json: { schema: { $ref: '#/components/schemas/SupportGrantEnvelope' } } }
+        '403': { $ref: '#/components/responses/Error' }
+        '404': { $ref: '#/components/responses/Error' }
+        '409': { $ref: '#/components/responses/Error' }
+        '422': { $ref: '#/components/responses/Error' }
+  /api/v1/platform/audit-logs:
+    get:
+      tags: [platform]
+      operationId: listPlatformAuditLogs
+      summary: Query platform-level audit events (platform_admin, platform_support, system null-tenant)
+      parameters:
+        - { $ref: '#/components/parameters/Page' }
+        - { $ref: '#/components/parameters/PageSize' }
+        - { $ref: '#/components/parameters/Q' }
+        - { name: tenant_id, in: query, schema: { type: string, format: uuid } }
+        - { name: entity_type, in: query, schema: { type: string } }
+        - { name: actor, in: query, schema: { type: string } }
+        - { name: action, in: query, schema: { type: string } }
+        - { name: from, in: query, schema: { type: string } }
+        - { name: to, in: query, schema: { type: string } }
+      responses:
+        '200':
+          description: Platform audit entries
+          content: { application/json: { schema: { $ref: '#/components/schemas/AuditLogListEnvelope' } } }
+        '403': { $ref: '#/components/responses/Error' }
+  /api/v1/platform/tenants/{id}/audit-logs:
+    parameters: [{ $ref: '#/components/parameters/Id' }]
+    get:
+      tags: [platform]
+      operationId: listPlatformTenantAuditLogs
+      summary: View a tenant audit trail using an approved support access grant
+      parameters:
+        - { $ref: '#/components/parameters/Page' }
+        - { $ref: '#/components/parameters/PageSize' }
+        - { $ref: '#/components/parameters/Q' }
+      responses:
+        '200':
+          description: Audited tenant audit log page
+          content: { application/json: { schema: { $ref: '#/components/schemas/AuditLogListEnvelope' } } }
+        '403': { $ref: '#/components/responses/Error' }
+  /api/v1/platform/health:
+    get:
+      tags: [platform]
+      operationId: getPlatformHealth
+      summary: Platform infrastructure health (Postgres, Redis, Asynq queues, Go runtime)
+      responses:
+        '200':
+          description: Health report
+          content: { application/json: { schema: { $ref: '#/components/schemas/PlatformHealthEnvelope' } } }
+        '403': { $ref: '#/components/responses/Error' }
+
   /api/v1/price-groups:
     get:
       tags: [pricing]
@@ -5995,6 +6246,7 @@ components:
                 CUSTOMER_REQUIRED, INVOICE_HAS_SETTLEMENTS, CANCELLATION_EXISTS, REVIEW_REQUIRED,
                 EXCEEDS_UNALLOCATED, PAYMENT_RECONCILED, PAYMENT_HAS_REFUNDS, REFUND_EXCEEDS_UNALLOCATED,
                 PERIOD_LOCKED, OVERLAPPING_PERIOD, FINANCIAL_YEAR_CLOSED,
+                SUPPORT_ACCESS_REQUIRED, SUPPORT_ACCESS_DENIED, SUPPORT_ACCESS_EXISTS, SUPPORT_READ_ONLY,
                 PAYLOAD_TOO_LARGE, SERVICE_UNAVAILABLE, INTERNAL_ERROR.
             message: { type: string }
             details:
@@ -6075,13 +6327,14 @@ components:
         data: { $ref: '#/components/schemas/Registration' }
     User:
       type: object
-      required: [id, name, email, email_verified]
+      required: [id, name, email, email_verified, is_platform_admin]
       properties:
         id: { type: string, format: uuid }
         name: { type: string }
         email: { type: string }
         phone: { type: [string, 'null'] }
         email_verified: { type: boolean }
+        is_platform_admin: { type: boolean }
     TenantSummary:
       type: object
       required: [id, name, slug, status]
@@ -9963,3 +10216,192 @@ components:
       properties:
         success: { type: boolean, const: true }
         data: { type: array, items: { $ref: '#/components/schemas/PrintTemplateVersion' } }
+    AuditLogEntry:
+      type: object
+      required: [id, actor_type, action, entity_type, occurred_at]
+      properties:
+        id: { type: string, format: uuid }
+        tenant_id: { type: [string, 'null'], format: uuid }
+        actor_type: { type: string, enum: [user, platform_admin, platform_support, system] }
+        actor_id: { type: [string, 'null'], format: uuid }
+        actor_name: { type: [string, 'null'] }
+        actor_email: { type: [string, 'null'] }
+        action: { type: string }
+        entity_type: { type: string }
+        entity_id: { type: [string, 'null'], format: uuid }
+        before: { type: object, additionalProperties: true }
+        after: { type: object, additionalProperties: true }
+        reason: { type: [string, 'null'] }
+        request_id: { type: [string, 'null'] }
+        ip: { type: [string, 'null'] }
+        user_agent: { type: [string, 'null'] }
+        occurred_at: { type: string, format: date-time }
+    AuditLogListEnvelope:
+      type: object
+      required: [success, data, meta]
+      properties:
+        success: { type: boolean, const: true }
+        data: { type: array, items: { $ref: '#/components/schemas/AuditLogEntry' } }
+        meta: { $ref: '#/components/schemas/PageMeta' }
+    PlatformTenantSummary:
+      type: object
+      required: [id, name, slug, status, plan_code, country, currency, owner_user_id, owner_name, owner_email, branch_count, active_member_count, completed_steps, skipped_steps, total_steps, version, created_at, updated_at]
+      properties:
+        id: { type: string, format: uuid }
+        name: { type: string }
+        slug: { type: string }
+        status: { type: string, enum: [onboarding, active, suspended, closed] }
+        plan_code: { type: string }
+        country: { type: string }
+        currency: { type: string }
+        state: { type: [string, 'null'] }
+        city: { type: [string, 'null'] }
+        owner_user_id: { type: string, format: uuid }
+        owner_name: { type: string }
+        owner_email: { type: string }
+        branch_count: { type: integer, format: int64 }
+        active_member_count: { type: integer, format: int64 }
+        onboarding_started_at: { type: [string, 'null'], format: date-time }
+        onboarding_completed_at: { type: [string, 'null'], format: date-time }
+        completed_steps: { type: integer, format: int64 }
+        skipped_steps: { type: integer, format: int64 }
+        total_steps: { type: integer }
+        suspended_at: { type: [string, 'null'], format: date-time }
+        suspended_reason: { type: [string, 'null'] }
+        version: { type: integer }
+        created_at: { type: string, format: date-time }
+        updated_at: { type: string, format: date-time }
+    PlatformTenantDetail:
+      allOf:
+        - $ref: '#/components/schemas/PlatformTenantSummary'
+        - type: object
+          required: [onboarding_steps, recent_platform_audit]
+          properties:
+            suspended_by: { type: [string, 'null'], format: uuid }
+            onboarding_dismissed_at: { type: [string, 'null'], format: date-time }
+            onboarding_steps:
+              type: array
+              items:
+                type: object
+                required: [step_key, status]
+                properties:
+                  step_key: { type: string }
+                  status: { type: string }
+                  completed_at: { type: [string, 'null'], format: date-time }
+            recent_platform_audit:
+              type: array
+              items: { $ref: '#/components/schemas/AuditLogEntry' }
+    PlatformTenantListEnvelope:
+      type: object
+      required: [success, data, meta]
+      properties:
+        success: { type: boolean, const: true }
+        data: { type: array, items: { $ref: '#/components/schemas/PlatformTenantSummary' } }
+        meta: { $ref: '#/components/schemas/PageMeta' }
+    PlatformTenantDetailEnvelope:
+      type: object
+      required: [success, data]
+      properties:
+        success: { type: boolean, const: true }
+        data: { $ref: '#/components/schemas/PlatformTenantDetail' }
+    SuspendTenantInput:
+      type: object
+      properties:
+        reason: { type: string, minLength: 5, maxLength: 500 }
+        version: { type: integer }
+    PlatformOnboardingEnvelope:
+      type: object
+      required: [success, data, meta]
+      properties:
+        success: { type: boolean, const: true }
+        data:
+          type: object
+          required: [summary, items]
+          properties:
+            summary:
+              type: object
+              required: [total_tenants, in_onboarding, completed, stalled_over_24h]
+              properties:
+                total_tenants: { type: integer, format: int64 }
+                in_onboarding: { type: integer, format: int64 }
+                completed: { type: integer, format: int64 }
+                stalled_over_24h: { type: integer, format: int64 }
+            items:
+              type: array
+              items: { $ref: '#/components/schemas/PlatformTenantSummary' }
+        meta: { $ref: '#/components/schemas/PageMeta' }
+    SupportGrant:
+      type: object
+      required: [id, tenant_id, tenant_name, tenant_slug, platform_user_id, platform_user_name, platform_user_email, reason, scope, duration_hours, status, effective_status, requested_at, version]
+      properties:
+        id: { type: string, format: uuid }
+        tenant_id: { type: string, format: uuid }
+        tenant_name: { type: string }
+        tenant_slug: { type: string }
+        platform_user_id: { type: string, format: uuid }
+        platform_user_name: { type: string }
+        platform_user_email: { type: string }
+        reason: { type: string }
+        scope: { type: string, enum: [read, write] }
+        duration_hours: { type: integer }
+        status: { type: string, enum: [requested, approved, rejected, revoked] }
+        effective_status: { type: string, enum: [requested, approved, rejected, revoked, expired] }
+        requested_at: { type: string, format: date-time }
+        approved_by: { type: [string, 'null'], format: uuid }
+        approved_by_name: { type: [string, 'null'] }
+        approved_at: { type: [string, 'null'], format: date-time }
+        expires_at: { type: [string, 'null'], format: date-time }
+        revoked_by: { type: [string, 'null'], format: uuid }
+        revoked_by_name: { type: [string, 'null'] }
+        revoked_at: { type: [string, 'null'], format: date-time }
+        decision_note: { type: [string, 'null'] }
+        version: { type: integer }
+    RequestSupportInput:
+      type: object
+      required: [tenant_id, reason]
+      properties:
+        tenant_id: { type: string, format: uuid }
+        reason: { type: string, minLength: 5, maxLength: 500 }
+        scope: { type: string, enum: [read, write], default: read }
+        duration_hours: { type: integer, minimum: 1, maximum: 24, default: 4 }
+    ApproveSupportInput:
+      type: object
+      properties:
+        note: { type: string, maxLength: 500 }
+        duration_hours: { type: integer, minimum: 1, maximum: 24 }
+        version: { type: integer }
+    DecisionSupportInput:
+      type: object
+      properties:
+        reason: { type: string, maxLength: 500 }
+        note: { type: string, maxLength: 500 }
+        version: { type: integer }
+    SupportGrantEnvelope:
+      type: object
+      required: [success, data]
+      properties:
+        success: { type: boolean, const: true }
+        data: { $ref: '#/components/schemas/SupportGrant' }
+    SupportGrantListEnvelope:
+      type: object
+      required: [success, data, meta]
+      properties:
+        success: { type: boolean, const: true }
+        data: { type: array, items: { $ref: '#/components/schemas/SupportGrant' } }
+        meta: { $ref: '#/components/schemas/PageMeta' }
+    PlatformHealthEnvelope:
+      type: object
+      required: [success, data]
+      properties:
+        success: { type: boolean, const: true }
+        data:
+          type: object
+          required: [status, checked_at, uptime_seconds, database, redis, runtime]
+          properties:
+            status: { type: string, enum: [healthy, degraded] }
+            checked_at: { type: string, format: date-time }
+            uptime_seconds: { type: integer, format: int64 }
+            database: { type: object, additionalProperties: true }
+            redis: { type: object, additionalProperties: true }
+            queues: { type: array, items: { type: object, additionalProperties: true } }
+            runtime: { type: object, additionalProperties: true }

@@ -287,7 +287,12 @@ Exit: documents 00–14 approved; open decisions closed.
   - **Global Search (`modules/search`):** Added header `GlobalSearchTrigger` (`Ctrl/Cmd+K` shortcut, type pills, debounced `GET /search`, keyboard navigation, and `GET|POST|DELETE /search/recent*` management).
   - **Printing (`modules/printing` & `InvoiceDetailPage`):** Added `PrintTemplatesPage` (`settings/print-templates` with create/edit versioned configs, duplicate, set default, delete non-default, and `TemplateVersionsDrawer`) plus reusable `DocumentPrintButton` (authenticated HTML `<iframe srcDoc>` preview + browser print + `GET /print/pdf/...` download).
   - **Tests:** `notifications.test.tsx`, `search.test.tsx`, `printing.test.tsx`.
-- **Phase 9 complete (9A–9D).** Next: **Phase 10 — Platform Admin & Experience**.
+- **Phase 9 complete (9A–9D).** Next: **Phase 10 — Platform Admin & Experience** (`10A` Audit Logs + Platform Backend -> `10B` Web UI & Experience Polish).
+- **Done (10A — Audit Logs Viewer API & Platform Admin Backend):**
+  - **Schema (`000027_platform_admin`):** Added `tenants.suspended_at/suspended_reason/suspended_by`, `support_access_grants` (1–24h, `read|write`, FORCE RLS + constraints), `app_is_platform_admin()`, metadata-only `tenants` RLS policies for platform admins, and gated `SECURITY DEFINER` summary helpers (`platform_tenant_stats`, `platform_onboarding_steps`, `platform_tenant_membership_ids`).
+  - **Audit & Platform Modules (`internal/modules/auditlog`, `internal/modules/platform`):** Tenant `GET /audit-logs`, `/platform/tenants*`, `/suspend|resume` (with immediate Redis access-cache invalidation), `/platform/onboarding`, `/platform/support-access`, `/platform/audit-logs`, `/platform/tenants/{id}/audit-logs`, `/platform/health`, and tenant-side `/support-access*` (`/approve`, `/reject`, `/revoke`).
+  - **Decision A13 Support Enforcement:** Added `X-Support-Grant-ID` resolution in `middleware.RequireTenant` / `access.Loader.LoadSupportGrant` with live grant expiry/revocation checks, HTTP-level read-only enforcement, and synchronous `actor_type = 'platform_support'` audit rows on every support request (`rowops.Record` + middleware). `identity.User` now includes `is_platform_admin`.
+  - **Tests:** `platform_test.go` (`TestAuditLogsViewerAndIsolation`, `TestPlatformAdminDirectorySuspendOnboardingAndHealth`, `TestPlatformSupportAccessGrantsAndEnforcement`). Next: **10B — Platform Admin, Audit Logs UI & Menu/Experience Polish**.
 - **Exit:** SSE replay test after forced disconnect; multi-instance fan-out test; FCM invalid token cleanup test.
 
 ## Phase 9 — Reports & Period Closing

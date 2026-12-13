@@ -104,8 +104,12 @@ State changes are explicit action endpoints, not generic PATCH of `status`:
 **Audit**
 `GET /audit-logs?entity_type=&entity_id=&actor=&from=&to=`
 
+**As built (10A):** `GET /audit-logs` (`audit.log.view`, tenant-scoped with `entity_type`, `entity_id`, `actor`, `actor_id`, `actor_type`, `action`, `from`, `to`, `q`, pagination).
+
 **Platform (platform admins only)**
 `GET /platform/tenants` · `GET /platform/tenants/{id}` · `POST /platform/tenants/{id}/suspend|resume` · `GET /platform/onboarding` · `POST /platform/support-access` (request) · tenant-side `POST /support-access/{id}/approve|revoke` · `GET /platform/health`
+
+**As built (10A):** Platform routes require active `users.is_platform_admin` (`GET /platform/tenants`, `GET /platform/tenants/{id}`, `POST /platform/tenants/{id}/suspend|resume`, `GET /platform/onboarding`, `GET|POST /platform/support-access`, `GET /platform/audit-logs`, `GET /platform/tenants/{id}/audit-logs`, `GET /platform/health`), plus tenant-side `GET /support-access`, `POST /support-access/{id}/approve|reject|revoke` (`tenant.settings.*`). Support requests require a live approved non-expired `support_access_grants` row (`X-Support-Grant-ID` for tenant endpoints or `/platform/tenants/{id}/audit-logs`), block mutations on `scope='read'`, and log `actor_type='platform_support'` in `audit_logs`. `GET /me` returns `user.is_platform_admin`.
 
 **System**
 `GET /healthz` · `GET /readyz` · `GET /api/v1/openapi.yaml`
