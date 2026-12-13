@@ -37,6 +37,7 @@ import { FormAlert } from '@/modules/auth/components/FormAlert';
 import { PaperSelect, PrintArea } from '@/modules/pos/components/Receipt';
 import { ReturnModal } from '@/modules/pos/components/ReturnModal';
 import { usePaper } from '@/modules/pos/model/paper';
+import { DocumentPrintButton } from '@/modules/printing';
 import { formatDate, formatDateTime } from '@/utils/dates';
 import { cmp, isZero } from '@/utils/decimal';
 import { formatMoney } from '@/utils/money';
@@ -407,6 +408,11 @@ export function InvoiceDetailPage() {
                 >
                   Print
                 </Button>
+                <DocumentPrintButton
+                  docType="invoice"
+                  docId={inv.id}
+                  filename={`${inv.number ?? 'invoice'}.pdf`}
+                />
               </>
             )}
           </>

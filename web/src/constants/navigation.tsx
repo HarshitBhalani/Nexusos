@@ -52,6 +52,12 @@ export const SETTINGS_PAGES = [
     path: 'settings/order-types',
     permission: 'orders.type.manage',
   },
+  {
+    key: 'settings/print-templates',
+    label: 'Print templates',
+    path: 'settings/print-templates',
+    permission: 'printing.template.view',
+  },
 ] as const satisfies readonly NavItem[];
 
 export type SettingsPageKey = (typeof SETTINGS_PAGES)[number]['key'];

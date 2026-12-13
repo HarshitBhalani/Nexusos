@@ -9,7 +9,9 @@ import { UserMenu } from '@/components/navigation/UserMenu';
 import { WorkspaceSwitcher } from '@/components/navigation/WorkspaceSwitcher';
 import { workspaceHomePath } from '@/constants/workspaces';
 import { useWorkspaceParams } from '@/hooks/useWorkspaceParams';
+import { NotificationBell } from '@/modules/notifications';
 import { SetupBanner } from '@/modules/onboarding';
+import { GlobalSearchTrigger } from '@/modules/search';
 import { TourHost } from '@/modules/tours';
 import { useUiStore } from '@/stores/uiStore';
 import styles from './AppShell.module.css';
@@ -109,6 +111,8 @@ export function AppShell() {
             </span>
           </Flex>
           <Flex align="center" gap={12}>
+            <GlobalSearchTrigger />
+            <NotificationBell />
             <ThemeSwitcher />
             <span data-tour="user-menu">
               <UserMenu />

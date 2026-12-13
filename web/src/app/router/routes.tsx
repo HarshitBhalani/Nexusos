@@ -69,6 +69,8 @@ import {
   TillSessionsPage,
 } from '@/modules/billing';
 import { FinancialYearDetailPage, FinancialYearsPage } from '@/modules/finance';
+import { NotificationsPage } from '@/modules/notifications';
+import { PrintTemplatesPage } from '@/modules/printing';
 import { ReportViewerPage, ReportsPage } from '@/modules/reports';
 import { TeamPage } from '@/modules/team';
 import { ErrorCodePage, NotFoundPage } from '@/modules/errors/pages/ErrorCodePage';
@@ -290,6 +292,7 @@ const SETTINGS_COMPONENTS: Readonly<Record<SettingsPageKey, ComponentType>> = {
   'settings/roles': RolesPage,
   'settings/team': TeamPage,
   'settings/order-types': OrderTypesPage,
+  'settings/print-templates': PrintTemplatesPage,
 };
 
 /** Settings routes come from SETTINGS_PAGES, so the sidebar and the page gate share one permission. */
@@ -370,6 +373,7 @@ export const appRoutes: RouteObject[] = [
                       ...financeRoutes,
                       ...reportRoutes,
                       ...orderRoutes,
+                      page('notifications', NotificationsPage, 'Notifications'),
                       {
                         path: 'settings',
                         element: <SettingsLayout />,
