@@ -1,0 +1,57 @@
+# NexusOS Prometheus alerting rules (docs/02-system-architecture.md, docs/14-security-checklist.md)
+groups:
+  - name: nexusos-api-slo
+    rules:
+      - alert: NexusOSHighErrorRate
+        expr: |
+          sum(rate(http_requests_total{service="nexusos-api",status=~"5.."}[5m]))
+          /
+          clamp_min(sum(rate(http_requests_total{service="nexusos-api"}[5m])), 1) > 0.02
+        for: 5m
+        labels:
+          severity: critical
+        annotations:
+          summary: "NexusOS API 5xx error rate above 2%"
+          description: "Investigate Postgres/Redis readiness, panic recoverer logs, and recent deployments."
+
+      - alert: NexusOSReadLatencyHigh
+        expr: |
+          histogram_quantile(0.95, sum(rate(http_request_duration_seconds_bucket{service="nexusos-api",method="GET"}[5m])) by (le)) > 0.3
+        for: 10m
+        labels:
+          severity: warning
+        annotations:
+          summary: "NexusOS read p95 latency exceeded 300ms NFR"
+
+      - alert: NexusOSWriteLatencyHigh
+        expr: |
+          histogram_quantile(0.95, sum(rate(http_request_duration_seconds_bucket{service="nexusos-api",method=~"POST|PUT|PATCH"}[5m])) by (le)) > 0.6
+        for: 10m
+        labels:
+          severity: warning
+        annotations:
+          summary: "NexusOS write p95 latency exceeded 600ms NFR"
+
+      - alert: NexusOSDBPoolSaturated
+        expr: nexusos_db_pool_acquired_conns / clamp_min(nexusos_db_pool_max_conns, 1) > 0.85
+        for: 3m
+        labels:
+          severity: critical
+        annotations:
+          summary: "Postgres connection pool > 85% acquired"
+
+      - alert: NexusOSJobFailuresSpike
+        expr: increase(asynq_tasks_failed_total[15m]) > 20
+        for: 5m
+        labels:
+          severity: warning
+        annotations:
+          summary: "Asynq worker background job failure spike detected"
+
+      - alert: NexusOSRefreshReuseAnomaly
+        expr: increase(nexusos_auth_refresh_reuse_total[10m]) > 10
+        for: 2m
+        labels:
+          severity: critical
+        annotations:
+          summary: "Unusual refresh-token reuse spike (possible session theft / token replay)"
