@@ -4,15 +4,15 @@ Multi-tenant business management, retail POS, billing and operations SaaS.
 Go modular monolith + React/TypeScript SPA on PostgreSQL and Redis.
 
 - **Design documents:** [docs/](docs/README.md). Start with [00-decisions.md](docs/00-decisions.md).
-- **Roadmap and phase status:** [docs/12-roadmap.md](docs/12-roadmap.md). Current: **Phase 2 (Identity, Tenancy, Access)**.
+- **Roadmap and release runbook:** [docs/12-roadmap.md](docs/12-roadmap.md) (Phases 1–11 complete; production GST billing gated on **R8** practitioner sign-off per [docs/15-release-runbook.md](docs/15-release-runbook.md)).
 
 ## Repository layout
 
 | Path | Contents |
 |---|---|
-| `server/` | Go API (`cmd/api`), worker (`cmd/worker`), scheduler (`cmd/scheduler`), migration runner (`cmd/migrate`), SQL migrations, OpenAPI contract (`api/openapi.yaml`) |
-| `web/` | React + Vite frontend |
-| `deploy/` | Postgres init scripts for local development |
+| `server/` | Go API (`cmd/api`), worker (`cmd/worker`), scheduler (`cmd/scheduler`), migration runner (`cmd/migrate`), SQL migrations (`000001`–`000028`), OpenAPI contract (`api/openapi.yaml`) |
+| `web/` | React + Vite frontend (`src/`) and Playwright 20-workflow E2E suite (`e2e/`) |
+| `deploy/` | Postgres init scripts (`postgres/init/`), k6 NFR load suite (`load/`), Prometheus SLO alerts (`monitoring/`) |
 | `compose.yaml` | Local stack: postgres, redis, migrate, api, worker, scheduler, web |
 | `.github/workflows/` | CI |
 
@@ -87,15 +87,17 @@ pnpm lint && pnpm typecheck && pnpm test && pnpm build
 
 ## Endpoints
 
-The full contract is in [server/api/openapi.yaml](server/api/openapi.yaml), also served at `GET /api/v1/openapi.yaml`.
+The full contract is in [server/api/openapi.yaml](server/api/openapi.yaml) (also served at `GET /api/v1/openapi.yaml`) and summarised in [docs/10-api-plan.md](docs/10-api-plan.md).
 
-| Group | Endpoints |
+| Group | Key Endpoints |
 |---|---|
-| System | `GET /healthz` (liveness), `GET /readyz` (Postgres, Redis, schema version), `GET /api/v1/system/info` |
-| Auth | `POST /api/v1/auth/register`, `register/resend`, `register/verify`, `login`, `refresh`, `logout`, `switch-tenant`, `password/forgot`, `password/reset` |
-| Me | `GET /api/v1/me`, `me/permissions`, `GET`/`PUT me/preferences`, `GET me/sessions`, `DELETE me/sessions/{id}`, `PUT me/password` |
-| Tenant | `GET /api/v1/tenant`, `GET`/`POST /business-entities`, `PATCH /business-entities/{id}`, `GET`/`POST /branches`, `PATCH /branches/{id}` |
-| Access | `GET /api/v1/roles`, `GET /api/v1/permissions/catalogue` |
+| System | `GET /healthz`, `GET /readyz`, `GET /api/v1/system/info` |
+| Auth & Me | `/api/v1/auth/*` (register, verify, login, refresh, logout, switch-tenant, password forgot/reset), `/api/v1/me*` (`preferences`, `tables/{key}`, `tours/{key}`, `sessions`, `password`) |
+| Tenant, Access & Onboarding | `/api/v1/tenant`, `/business-entities`, `/branches`, `/roles`, `/permissions/catalogue`, `/onboarding/*`, `/team/*`, `/invitations/*` |
+| Master Data & Stock | `/categories`, `/brands`, `/units`, `/tax-classes`, `/products`, `/customers`, `/customer-groups`, `/price-groups`, `/price-lists`, `/inventory/*`, `/stock-documents`, `/files/*`, `/imports/*`, `/exports/*` |
+| Sales, Billing & Delivery | `/pos/*`, `/quotations/*`, `/orders/*`, `/order-types`, `/transfers/*`, `/dispatches/*`, `/drivers`, `/delivery-runs/*`, `/deliveries/mine`, `/invoices/*`, `/payments/*`, `/refunds/*`, `/credit-notes/*` |
+| Finance, Printing & Realtime | `/financial-years/*`, `/periods/*`, `/reports/*`, `/notifications/*`, `/events/stream` (SSE), `/search/*`, `/print-templates/*`, `/print/render|pdf/{doc_type}/{id}` |
+| Audit & Platform | `/audit-logs`, `/support-access/*`, `/platform/tenants/*`, `/platform/onboarding`, `/platform/support-access`, `/platform/audit-logs`, `/platform/health` |
 
 ## Configuration
 
