@@ -282,6 +282,12 @@ Exit: documents 00–14 approved; open decisions closed.
 - **Done (9C — Print Templates, HTML Preview & Headless PDF Rendering):**
   - **Schema & Permissions (`000026_printing`):** Added `print_templates` (one default per tenant+doc_type), `print_template_versions`, `seed_print_templates(tenant)` wired into registration, `printing.template.view`, and `printing.template.manage`.
   - **Printing Module (`internal/modules/printing`) & Tests:** CRUD `/print-templates*`, `/duplicate`, `/set-default`, `/versions`, HTML renderer `GET /print/render/{doc_type}/{id}?template=&version=` with A4/thermal `@page` sizing, and `ChromiumRenderer` for `GET /print/pdf/{doc_type}/{id}`. Verified via `printing_test.go` (`TestPrintTemplatesCRUDVersionsDuplicateAndDefault`, `TestPrintRenderHTMLAndHeadlessPDF`). Next: **9D — Real-time Notifications, Global Search (Ctrl/Cmd+K) & Print Templates Web UI**.
+- **Done (9D — Real-time Notifications, Global Search & Print Templates Web UI):**
+  - **Notifications (`modules/notifications`):** Added `NotificationBell` (header badge + popover + `fetch` SSE stream consumer `parseSSEBuffer` with `Last-Event-ID` reconnect backoff and live toast routing) and `NotificationsPage` (`notifications` Inbox with cursor pagination, unread/archived filters, mark read/archive/all read, and Preferences toggles).
+  - **Global Search (`modules/search`):** Added header `GlobalSearchTrigger` (`Ctrl/Cmd+K` shortcut, type pills, debounced `GET /search`, keyboard navigation, and `GET|POST|DELETE /search/recent*` management).
+  - **Printing (`modules/printing` & `InvoiceDetailPage`):** Added `PrintTemplatesPage` (`settings/print-templates` with create/edit versioned configs, duplicate, set default, delete non-default, and `TemplateVersionsDrawer`) plus reusable `DocumentPrintButton` (authenticated HTML `<iframe srcDoc>` preview + browser print + `GET /print/pdf/...` download).
+  - **Tests:** `notifications.test.tsx`, `search.test.tsx`, `printing.test.tsx`.
+- **Phase 9 complete (9A–9D).** Next: **Phase 10 — Platform Admin & Experience**.
 - **Exit:** SSE replay test after forced disconnect; multi-instance fan-out test; FCM invalid token cleanup test.
 
 ## Phase 9 — Reports & Period Closing
