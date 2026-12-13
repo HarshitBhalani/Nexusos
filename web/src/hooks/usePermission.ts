@@ -2,17 +2,20 @@ import { useQuery } from '@tanstack/react-query';
 import { meApi } from '@/services/auth/authApi';
 import type { MyPermissions } from '@/services/auth/schemas';
 import { useAuthStore } from '@/stores/authStore';
+import { useSupportStore } from '@/stores/supportStore';
 
-export const permissionsQueryKey = (tenantId: string | undefined) =>
-  ['me', 'permissions', tenantId ?? 'none'] as const;
+export const permissionsQueryKey = (tenantId: string | undefined, grantId?: string) =>
+  ['me', 'permissions', tenantId ?? 'none', grantId ?? 'member'] as const;
 
 /** GET /me/permissions for the active tenant. Disabled until a tenant is active. */
 export function useMyPermissions() {
   const tenantId = useAuthStore((state) => state.tenant?.id);
+  const support = useSupportStore((state) => state.active);
+  const effectiveTenantId = support?.tenantId ?? tenantId;
   return useQuery({
-    queryKey: permissionsQueryKey(tenantId),
+    queryKey: permissionsQueryKey(effectiveTenantId, support?.grantId),
     queryFn: meApi.permissions,
-    enabled: tenantId !== undefined,
+    enabled: effectiveTenantId !== undefined,
     staleTime: 5 * 60_000,
   });
 }

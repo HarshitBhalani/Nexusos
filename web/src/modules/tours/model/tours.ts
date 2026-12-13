@@ -3,12 +3,19 @@ import { hasPermission } from '@/hooks/usePermission';
 import type { MyPermissions } from '@/services/auth/schemas';
 
 /**
- * Tour content (Phase 4E). Steps point at `data-tour` anchors in the app shell; a step whose
- * anchor isn't on screen (e.g. the business switcher for someone in one business) is skipped,
- * and steps about features the user's role can't use are left out.
+ * Tour content (Phase 4E + Phase 10B role guides). Steps point at `data-tour` anchors
+ * in the app shell; missing anchors are skipped, and steps whose permission the role
+ * lacks are omitted.
  */
 
-export type TourKey = 'management_basics' | 'workspace_basics';
+export type TourKey =
+  | 'management_basics'
+  | 'workspace_basics'
+  | 'cashier_retail'
+  | 'sales_bulk'
+  | 'inventory_ops'
+  | 'accountant_finance'
+  | 'delivery_ops';
 
 /** Anchors placed in the app shell with `data-tour`. */
 export type TourAnchor = 'nav' | 'workspace-switcher' | 'tenant-switcher' | 'user-menu';
@@ -27,12 +34,34 @@ export interface TourDefinition {
   steps: readonly TourStepDefinition[];
 }
 
+export interface RoleTourMeta {
+  key: Exclude<TourKey, 'management_basics' | 'workspace_basics'>;
+  label: string;
+  permission: string;
+}
+
 const ACCOUNT_STEP: TourStepDefinition = {
   anchor: 'user-menu',
   title: 'Your account',
   description:
     "Change your password, see where you're signed in, take this tour again or sign out.",
 };
+
+export const ROLE_TOURS: readonly RoleTourMeta[] = [
+  { key: 'cashier_retail', label: 'Cashier & POS guide', permission: 'pos.sale.create' },
+  { key: 'sales_bulk', label: 'Bulk sales & orders guide', permission: 'orders.order.view' },
+  { key: 'inventory_ops', label: 'Inventory & stock guide', permission: 'inventory.stock.view' },
+  {
+    key: 'accountant_finance',
+    label: 'Finance & GST reports guide',
+    permission: 'reports.gst.view',
+  },
+  {
+    key: 'delivery_ops',
+    label: 'Delivery runs & COD guide',
+    permission: 'orders.delivery.execute',
+  },
+];
 
 export const TOURS: Readonly<Record<TourKey, TourDefinition>> = {
   management_basics: {
@@ -96,10 +125,129 @@ export const TOURS: Readonly<Record<TourKey, TourDefinition>> = {
       ACCOUNT_STEP,
     ],
   },
+  cashier_retail: {
+    key: 'cashier_retail',
+    steps: [
+      {
+        title: 'Retail POS till',
+        description:
+          'Open a till session before scanning items or taking payments, then reconcile cash and UPI totals on close.',
+        permission: 'pos.session.manage',
+      },
+      {
+        title: 'Counter billing',
+        description:
+          'Use Point of sale to scan SKUs/barcodes, apply discounts within your role limits, and print thermal receipts.',
+        permission: 'pos.sale.create',
+      },
+      {
+        title: 'Returns and credit notes',
+        description:
+          'Issue credit notes directly from an invoice in Billing → Credit notes to restore stock and customer balance.',
+        permission: 'billing.credit_note.create',
+      },
+      ACCOUNT_STEP,
+    ],
+  },
+  sales_bulk: {
+    key: 'sales_bulk',
+    steps: [
+      {
+        title: 'Quotations to orders',
+        description:
+          'Prepare wholesale quotations in Bulk → Quotations, get approval if required, and convert them cleanly into orders.',
+        permission: 'orders.quotation.view',
+      },
+      {
+        anchor: 'nav',
+        title: 'Stock reservations and dispatch',
+        description:
+          'Confirmed orders reserve branch stock automatically. Track preparation, partial dispatches, and invoicing from Orders.',
+        permission: 'orders.order.view',
+      },
+      {
+        title: 'Saved table views',
+        description:
+          'Filter orders or customers by status, branch, or credit limit and save your favourite views in any list table.',
+      },
+      ACCOUNT_STEP,
+    ],
+  },
+  inventory_ops: {
+    key: 'inventory_ops',
+    steps: [
+      {
+        anchor: 'nav',
+        title: 'Live stock and reorder alerts',
+        description:
+          'Monitor on-hand vs soft-reserved stock per branch in Inventory → Stock, and spot low-stock lines immediately.',
+        permission: 'inventory.stock.view',
+      },
+      {
+        title: 'Stock documents and transfers',
+        description:
+          'Record opening stock, adjustments, damage, and inter-branch transfers using posted stock documents.',
+        permission: 'inventory.document.manage',
+      },
+      {
+        title: 'Customise your sidebar',
+        description:
+          'Use Customize menu at the bottom of the sidebar to reorder or hide sections you rarely open.',
+      },
+      ACCOUNT_STEP,
+    ],
+  },
+  accountant_finance: {
+    key: 'accountant_finance',
+    steps: [
+      {
+        anchor: 'nav',
+        title: 'Financial years and period locks',
+        description:
+          'Manage accounting periods and close financial years under Accounting → Financial years to protect finalised books.',
+        permission: 'finance.fy.view',
+      },
+      {
+        title: 'GST & receivables reports',
+        description:
+          'Run GST sales, HSN summary, ageing, and collections reports and export them to Excel or CSV from Reports.',
+        permission: 'reports.gst.view',
+      },
+      {
+        title: 'Audit trail and reconciliations',
+        description:
+          'Inspect every posting, cancellation, and support action under Settings → Audit logs.',
+        permission: 'audit.log.view',
+      },
+      ACCOUNT_STEP,
+    ],
+  },
+  delivery_ops: {
+    key: 'delivery_ops',
+    steps: [
+      {
+        anchor: 'nav',
+        title: 'Daily delivery runs',
+        description: 'View your assigned stops in route sequence under Delivery → My deliveries.',
+        permission: 'orders.delivery.execute',
+      },
+      {
+        title: 'Proof and COD settlement',
+        description:
+          'Mark each stop delivered or failed, capture signature/photo proof, and record COD cash collected cleanly.',
+        permission: 'orders.delivery.execute',
+      },
+      ACCOUNT_STEP,
+    ],
+  },
 };
 
 export function tourKeyFor(workspace: Workspace): TourKey {
   return workspace === 'management' ? 'management_basics' : 'workspace_basics';
+}
+
+export function availableRoleTours(permissions: MyPermissions | undefined): RoleTourMeta[] {
+  return ROLE_TOURS.filter((tour) => hasPermission(permissions, tour.permission));
 }
 
 export function anchorSelector(anchor: TourAnchor): string {

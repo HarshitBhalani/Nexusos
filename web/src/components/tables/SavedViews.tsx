@@ -1,7 +1,15 @@
-import { CheckOutlined, DeleteOutlined, EyeOutlined, SaveOutlined } from '@ant-design/icons';
+import {
+  CheckOutlined,
+  DeleteOutlined,
+  EditOutlined,
+  EyeOutlined,
+  ReloadOutlined,
+  SaveOutlined,
+} from '@ant-design/icons';
 import { App, Button, Divider, Flex, Form, Input, Modal, Popover, Tooltip, Typography } from 'antd';
 import { useState } from 'react';
 import type { SavedView, TablePreferencesInput } from '@/services/preferences/tablePreferencesApi';
+import { hasActiveFilters } from './listState';
 import type { ListController } from './useListState';
 
 const MAX_VIEWS = 20;
@@ -18,15 +26,20 @@ export function SavedViews({ list, preferences, onSave, saving }: SavedViewsProp
   const { modal } = App.useApp();
   const [open, setOpen] = useState(false);
   const [naming, setNaming] = useState(false);
+  const [renaming, setRenaming] = useState<SavedView | null>(null);
   const views = preferences.saved_views;
   const active = views.find((view) => view.query === list.query);
+  const filtered = hasActiveFilters(list.state);
 
   const saveViews = (next: SavedView[]) => {
     onSave({ columns: preferences.columns, saved_views: next });
   };
 
+  const buttonLabel =
+    active !== undefined ? active.name : views.length > 0 ? `Views (${views.length})` : 'Views';
+
   const content = (
-    <div style={{ width: 280 }}>
+    <div style={{ width: 310 }}>
       {views.length === 0 ? (
         <Typography.Paragraph type="secondary" style={{ margin: 0 }}>
           No saved views yet. Set filters and sorting, then save them as a view.
@@ -46,6 +59,19 @@ export function SavedViews({ list, preferences, onSave, saving }: SavedViewsProp
               >
                 {view.name}
               </Button>
+              <Tooltip title="Rename view">
+                <Button
+                  type="text"
+                  size="small"
+                  aria-label={`Rename view ${view.name}`}
+                  icon={<EditOutlined />}
+                  disabled={saving}
+                  onClick={() => {
+                    setOpen(false);
+                    setRenaming(view);
+                  }}
+                />
+              </Tooltip>
               <Button
                 type="text"
                 size="small"
@@ -69,19 +95,33 @@ export function SavedViews({ list, preferences, onSave, saving }: SavedViewsProp
         </Flex>
       )}
       <Divider style={{ margin: '8px 0' }} />
-      <Tooltip title={views.length >= MAX_VIEWS ? `At most ${MAX_VIEWS} views.` : undefined}>
-        <Button
-          block
-          icon={<SaveOutlined />}
-          disabled={views.length >= MAX_VIEWS || saving}
-          onClick={() => {
-            setOpen(false);
-            setNaming(true);
-          }}
-        >
-          Save current view…
-        </Button>
-      </Tooltip>
+      <Flex vertical gap={6}>
+        {filtered && (
+          <Button
+            block
+            icon={<ReloadOutlined />}
+            onClick={() => {
+              list.applyView('');
+              setOpen(false);
+            }}
+          >
+            Reset to default view
+          </Button>
+        )}
+        <Tooltip title={views.length >= MAX_VIEWS ? `At most ${MAX_VIEWS} views.` : undefined}>
+          <Button
+            block
+            icon={<SaveOutlined />}
+            disabled={views.length >= MAX_VIEWS || saving}
+            onClick={() => {
+              setOpen(false);
+              setNaming(true);
+            }}
+          >
+            Save current view…
+          </Button>
+        </Tooltip>
+      </Flex>
     </div>
   );
 
@@ -95,10 +135,17 @@ export function SavedViews({ list, preferences, onSave, saving }: SavedViewsProp
         content={content}
         title="Saved views"
       >
-        <Button icon={<EyeOutlined />}>{active === undefined ? 'Views' : active.name}</Button>
+        <Button
+          type={active !== undefined ? 'primary' : 'default'}
+          ghost={active !== undefined}
+          icon={<EyeOutlined />}
+        >
+          {buttonLabel}
+        </Button>
       </Popover>
       {naming && (
-        <SaveViewModal
+        <ViewNameModal
+          title="Save view"
           views={views}
           onCancel={() => {
             setNaming(false);
@@ -114,27 +161,51 @@ export function SavedViews({ list, preferences, onSave, saving }: SavedViewsProp
           }}
         />
       )}
+      {renaming !== null && (
+        <ViewNameModal
+          title="Rename view"
+          initialName={renaming.name}
+          editingId={renaming.id}
+          views={views}
+          onCancel={() => {
+            setRenaming(null);
+          }}
+          onSave={(name) => {
+            saveViews(views.map((v) => (v.id === renaming.id ? { ...v, name } : v)));
+            setRenaming(null);
+          }}
+        />
+      )}
     </>
   );
 }
 
-function SaveViewModal({
+function ViewNameModal({
+  title,
+  initialName = '',
+  editingId,
   views,
   onSave,
   onCancel,
 }: {
+  title: string;
+  initialName?: string;
+  editingId?: string;
   views: readonly SavedView[];
   onSave: (name: string) => void;
   onCancel: () => void;
 }) {
   const [form] = Form.useForm<{ name: string }>();
-  const name = (Form.useWatch('name', form) as string | undefined) ?? '';
-  const replaces = views.some((v) => v.name.toLowerCase() === name.trim().toLowerCase());
+  const name = (Form.useWatch('name', form) as string | undefined) ?? initialName;
+  const conflict = views.find(
+    (v) => v.id !== editingId && v.name.toLowerCase() === name.trim().toLowerCase(),
+  );
+  const replaces = editingId === undefined && conflict !== undefined;
   return (
     <Modal
       open
-      title="Save view"
-      okText={replaces ? 'Replace view' : 'Save view'}
+      title={title}
+      okText={editingId !== undefined ? 'Rename' : replaces ? 'Replace view' : 'Save view'}
       onOk={() => {
         form.submit();
       }}
@@ -144,6 +215,7 @@ function SaveViewModal({
       <Form
         form={form}
         layout="vertical"
+        initialValues={{ name: initialName }}
         onFinish={(values) => {
           onSave(values.name.trim());
         }}
@@ -154,6 +226,23 @@ function SaveViewModal({
           rules={[
             { required: true, whitespace: true, message: 'Enter a name.' },
             { max: 60, message: 'Use at most 60 characters.' },
+            ...(editingId !== undefined
+              ? [
+                  {
+                    validator: (_: unknown, val: string) => {
+                      if (
+                        views.some(
+                          (v) =>
+                            v.id !== editingId && v.name.toLowerCase() === val.trim().toLowerCase(),
+                        )
+                      ) {
+                        return Promise.reject(new Error('A view with this name already exists.'));
+                      }
+                      return Promise.resolve();
+                    },
+                  },
+                ]
+              : []),
           ]}
           extra={replaces ? 'A view with this name exists; it will be replaced.' : undefined}
         >

@@ -4,6 +4,7 @@ import { authBridge, REFRESHABLE_CODES, SESSION_ENDED_CODES } from './authBridge
 import { ApiError } from './errors';
 import { successEnvelopeSchema } from './envelope';
 import { toApiError } from './normalize';
+import { useSupportStore } from '@/stores/supportStore';
 
 declare module 'axios' {
   interface AxiosRequestConfig {
@@ -40,6 +41,11 @@ apiClient.interceptors.request.use((config) => {
       config.headers.set(AUTHORIZATION, `Bearer ${token}`);
     } else {
       config.headers.delete(AUTHORIZATION);
+    }
+    const support = useSupportStore.getState().active;
+    const url = config.url ?? '';
+    if (support !== null && !url.includes('/api/v1/platform') && !url.includes('/api/v1/auth')) {
+      config.headers.set('X-Support-Grant-ID', support.grantId);
     }
   }
   return config;

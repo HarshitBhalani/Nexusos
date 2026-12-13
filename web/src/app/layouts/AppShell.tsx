@@ -1,6 +1,12 @@
-import { MenuFoldOutlined, MenuOutlined, MenuUnfoldOutlined } from '@ant-design/icons';
-import { Button, Drawer, Flex, Grid, Layout, Typography } from 'antd';
-import { Link, Outlet } from 'react-router';
+import {
+  MenuFoldOutlined,
+  MenuOutlined,
+  MenuUnfoldOutlined,
+  SafetyCertificateOutlined,
+} from '@ant-design/icons';
+import { useQueryClient } from '@tanstack/react-query';
+import { Alert, Button, Drawer, Flex, Grid, Layout, Typography } from 'antd';
+import { Link, Outlet, useNavigate } from 'react-router';
 import { Breadcrumbs } from '@/components/navigation/Breadcrumbs';
 import { SideNav } from '@/components/navigation/SideNav';
 import { ThemeSwitcher } from '@/components/navigation/ThemeSwitcher';
@@ -13,6 +19,7 @@ import { NotificationBell } from '@/modules/notifications';
 import { SetupBanner } from '@/modules/onboarding';
 import { GlobalSearchTrigger } from '@/modules/search';
 import { TourHost } from '@/modules/tours';
+import { useSupportStore } from '@/stores/supportStore';
 import { useUiStore } from '@/stores/uiStore';
 import styles from './AppShell.module.css';
 
@@ -30,8 +37,10 @@ function Brand({ compact }: { compact: boolean }) {
   );
 }
 
-/** Main application frame: header, workspace sidebar (drawer on mobile), breadcrumbs and page outlet. */
+/** Main application frame: header, workspace sidebar (drawer on mobile), support mode banner, breadcrumbs and page outlet. */
 export function AppShell() {
+  const navigate = useNavigate();
+  const queryClient = useQueryClient();
   const { tenantSlug } = useWorkspaceParams();
   const screens = Grid.useBreakpoint();
   const isMobile = screens.lg !== true;
@@ -39,6 +48,8 @@ export function AppShell() {
   const toggleSider = useUiStore((state) => state.toggleSider);
   const mobileNavOpen = useUiStore((state) => state.mobileNavOpen);
   const setMobileNavOpen = useUiStore((state) => state.setMobileNavOpen);
+  const support = useSupportStore((state) => state.active);
+  const exitSupport = useSupportStore((state) => state.exitSupport);
 
   return (
     <Layout className={styles.shell}>
@@ -120,6 +131,28 @@ export function AppShell() {
           </Flex>
         </Layout.Header>
         <Layout.Content id="main-content" className={styles.content} tabIndex={-1}>
+          {support !== null && (
+            <Alert
+              type={support.scope === 'read' ? 'info' : 'warning'}
+              icon={<SafetyCertificateOutlined />}
+              showIcon
+              style={{ marginBottom: 12 }}
+              title={`Support mode (${support.scope === 'read' ? 'Read-only' : 'Read & Write'}) — ${support.tenantName}`}
+              description={`Grant expires ${new Date(support.expiresAt).toLocaleString()}. Every request is audited under platform support.`}
+              action={
+                <Button
+                  size="small"
+                  onClick={() => {
+                    exitSupport();
+                    void queryClient.invalidateQueries({ queryKey: ['me', 'permissions'] });
+                    void navigate('/platform/support-access');
+                  }}
+                >
+                  Exit support mode
+                </Button>
+              }
+            />
+          )}
           <div className={styles.breadcrumbs}>
             <Breadcrumbs />
           </div>

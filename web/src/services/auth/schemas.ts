@@ -18,6 +18,7 @@ export const userSchema = z.object({
   email: z.string(),
   phone: z.string().nullable(),
   email_verified: z.boolean(),
+  is_platform_admin: z.boolean().optional().default(false),
 });
 export type User = z.infer<typeof userSchema>;
 

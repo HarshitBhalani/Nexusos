@@ -3,4 +3,4 @@ export { toursApi, toursQueryKey, type TourState, type TourStatus } from './api/
 export { TourHost } from './components/TourHost';
 export { WelcomeCard } from './components/WelcomeCard';
 export { useTourStore } from './model/tourStore';
-export { TOURS, tourKeyFor, type TourKey } from './model/tours';
+export { availableRoleTours, ROLE_TOURS, TOURS, tourKeyFor, type TourKey } from './model/tours';

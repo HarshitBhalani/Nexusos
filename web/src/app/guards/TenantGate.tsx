@@ -7,6 +7,7 @@ import { useSwitchTenant } from '@/hooks/useSwitchTenant';
 import { NotFoundPage } from '@/modules/errors/pages/ErrorCodePage';
 import { NoOrganisationPage } from '@/modules/tenant/pages/NoOrganisationPage';
 import { useAuthStore } from '@/stores/authStore';
+import { useSupportStore } from '@/stores/supportStore';
 
 /** Loads /me/permissions for the active tenant before rendering the workspace. */
 function PermissionsGate() {
@@ -68,7 +69,11 @@ export function TenantGate() {
   const { tenantSlug } = useParams();
   const activeTenant = useAuthStore((state) => state.tenant);
   const memberships = useAuthStore((state) => state.memberships);
+  const support = useSupportStore((state) => state.active);
 
+  if (support !== null && support.tenantSlug === tenantSlug) {
+    return <PermissionsGate />;
+  }
   if (memberships.length === 0) {
     return <NoOrganisationPage />;
   }

@@ -3,12 +3,14 @@ import {
   KeyOutlined,
   LaptopOutlined,
   LogoutOutlined,
+  SafetyCertificateOutlined,
   UserOutlined,
 } from '@ant-design/icons';
 import { Avatar, Button, Dropdown, Grid, type MenuProps } from 'antd';
 import { useNavigate } from 'react-router';
+import { useMyPermissions } from '@/hooks/usePermission';
 import { useWorkspaceParams } from '@/hooks/useWorkspaceParams';
-import { tourKeyFor, useTourStore } from '@/modules/tours';
+import { availableRoleTours, tourKeyFor, useTourStore, type TourKey } from '@/modules/tours';
 import { signOut } from '@/services/auth/session';
 import { useAuthStore } from '@/stores/authStore';
 
@@ -21,16 +23,19 @@ function initials(name: string): string {
     .slice(0, 2);
 }
 
-/** Account menu: guided tour, sessions, change password, sign out. */
+/** Account menu: guided tour, role guides, platform console (if platform admin), sessions, change password, sign out. */
 export function UserMenu() {
   const navigate = useNavigate();
   const screens = Grid.useBreakpoint();
   const { tenantSlug, workspace } = useWorkspaceParams();
   const user = useAuthStore((state) => state.user);
+  const { data: permissions } = useMyPermissions();
   if (user === null) {
     return null;
   }
+  const hasWorkspace = tenantSlug !== '';
   const settings = `/t/${tenantSlug}/management/settings`;
+  const roleTours = hasWorkspace ? availableRoleTours(permissions) : [];
 
   const items: MenuProps['items'] = [
     {
@@ -38,16 +43,48 @@ export function UserMenu() {
       type: 'group',
       label: user.email,
     },
-    { key: 'tour', icon: <CompassOutlined />, label: 'Take a tour' },
-    { key: 'sessions', icon: <LaptopOutlined />, label: 'Sessions' },
-    { key: 'password', icon: <KeyOutlined />, label: 'Change password' },
+    ...(user.is_platform_admin
+      ? [
+          {
+            key: 'platform-console',
+            icon: <SafetyCertificateOutlined />,
+            label: 'Platform console',
+          },
+          { type: 'divider' as const },
+        ]
+      : []),
+    ...(hasWorkspace
+      ? [
+          { key: 'tour', icon: <CompassOutlined />, label: 'Take a tour' },
+          ...(roleTours.length > 0
+            ? [
+                {
+                  key: 'role-tours',
+                  icon: <CompassOutlined />,
+                  label: 'Role guides',
+                  children: roleTours.map((rt) => ({
+                    key: `role-tour:${rt.key}`,
+                    label: rt.label,
+                  })),
+                },
+              ]
+            : []),
+          { key: 'sessions', icon: <LaptopOutlined />, label: 'Sessions' },
+          { key: 'password', icon: <KeyOutlined />, label: 'Change password' },
+        ]
+      : []),
     { type: 'divider' },
     { key: 'sign-out', icon: <LogoutOutlined />, label: 'Sign out', danger: true },
   ];
 
   const onClick: MenuProps['onClick'] = ({ key }) => {
-    if (key === 'tour') {
+    if (key === 'platform-console') {
+      void navigate('/platform/tenants');
+    } else if (key === 'tour') {
       useTourStore.getState().start(tourKeyFor(workspace));
+    } else if (key.startsWith('role-tour:')) {
+      const tourKey = key.slice('role-tour:'.length) as TourKey;
+      useTourStore.getState().start(tourKey);
     } else if (key === 'sessions' || key === 'password') {
       void navigate(`${settings}/${key}`);
     } else if (key === 'sign-out') {

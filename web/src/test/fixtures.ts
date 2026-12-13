@@ -40,6 +40,7 @@ export function authSession(overrides: Partial<AuthSession> = {}): AuthSession {
       email: 'ravi@example.com',
       phone: null,
       email_verified: true,
+      is_platform_admin: false,
     },
     tenant: ACME,
     memberships: [membership(ACME)],

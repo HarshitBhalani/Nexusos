@@ -201,4 +201,29 @@ describe('setup checklist', () => {
     ).toBeVisible();
     expect(api?.callsTo('GET', '/api/v1/onboarding/checklist')).toHaveLength(0);
   });
+
+  it('launches role-specific tours filtered by permissions from the account menu', async () => {
+    toursMock(
+      [{ key: 'management_basics', status: 'completed' }],
+      permissions(['pos.sale.create', 'pos.session.manage'], false),
+    );
+    const user = userEvent.setup();
+    renderApp(DASHBOARD);
+
+    await user.click(await screen.findByRole('button', { name: /Account menu for/ }, FIND_OPTS));
+    await user.hover(await screen.findByText('Role guides'));
+    await user.click(await screen.findByText('Cashier & POS guide'));
+
+    expect(await screen.findByText('Retail POS till')).toBeVisible();
+    await user.click(screen.getByRole('button', { name: 'Next' }));
+    expect(await screen.findByText('Counter billing')).toBeVisible();
+    await user.click(screen.getByRole('button', { name: 'Next' }));
+    await user.click(screen.getByRole('button', { name: 'Finish' }));
+
+    await waitFor(() => {
+      expect(api?.callsTo('PUT', '/api/v1/me/tours/cashier_retail')[0]?.body).toEqual({
+        status: 'completed',
+      });
+    });
+  });
 });
