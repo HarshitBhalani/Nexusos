@@ -37,7 +37,11 @@ func FieldErr(field, msg string) error {
 // Record writes an audit entry for the current tenant and user.
 func Record(ctx context.Context, tx pgx.Tx, action, entity string, id uuid.UUID, before, after any) error {
 	t := Tenancy(ctx)
-	return audit.Record(ctx, tx, audit.Entry{TenantID: t.TenantID, ActorID: t.UserID, Action: action,
+	actorType := ""
+	if t.SupportGrantID != uuid.Nil {
+		actorType = "platform_support"
+	}
+	return audit.Record(ctx, tx, audit.Entry{TenantID: t.TenantID, ActorType: actorType, ActorID: t.UserID, Action: action,
 		EntityType: entity, EntityID: id, Before: before, After: after})
 }
 

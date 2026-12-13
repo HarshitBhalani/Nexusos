@@ -108,11 +108,12 @@ func NewService(d Deps) *Service {
 // ───────────────────────────── Result types ─────────────────────────────
 
 type User struct {
-	ID            uuid.UUID `json:"id"`
-	Name          string    `json:"name"`
-	Email         string    `json:"email"`
-	Phone         *string   `json:"phone"`
-	EmailVerified bool      `json:"email_verified"`
+	ID              uuid.UUID `json:"id"`
+	Name            string    `json:"name"`
+	Email           string    `json:"email"`
+	Phone           *string   `json:"phone"`
+	EmailVerified   bool      `json:"email_verified"`
+	IsPlatformAdmin bool      `json:"is_platform_admin"`
 }
 
 type TenantSummary struct {
@@ -327,8 +328,8 @@ func newer(a, b *time.Time) bool {
 func loadUser(ctx context.Context, tx pgx.Tx, userID uuid.UUID) (User, error) {
 	var u User
 	var verified *time.Time
-	err := tx.QueryRow(ctx, `SELECT id, name, email, phone, email_verified_at FROM users WHERE id = $1`, userID).
-		Scan(&u.ID, &u.Name, &u.Email, &u.Phone, &verified)
+	err := tx.QueryRow(ctx, `SELECT id, name, email, phone, email_verified_at, is_platform_admin FROM users WHERE id = $1`, userID).
+		Scan(&u.ID, &u.Name, &u.Email, &u.Phone, &verified, &u.IsPlatformAdmin)
 	if err != nil {
 		return u, fmt.Errorf("load user: %w", err)
 	}

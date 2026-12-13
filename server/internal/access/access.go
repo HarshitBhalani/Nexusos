@@ -8,12 +8,15 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"net/http"
+	"strings"
 	"time"
 
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
 	"github.com/redis/go-redis/v9"
 
+	"github.com/nexusos/nexusos/server/internal/audit"
 	"github.com/nexusos/nexusos/server/internal/permissions"
 	"github.com/nexusos/nexusos/server/internal/platform/database"
 )
@@ -29,12 +32,15 @@ type Principal struct {
 
 // Access is the caller's effective access in the active tenant.
 type Access struct {
-	TenantID     uuid.UUID
-	TenantStatus string
-	MembershipID uuid.UUID
-	Status       string // membership status
-	PermsVersion int
-	Perms        permissions.Set
+	TenantID       uuid.UUID
+	TenantStatus   string
+	MembershipID   uuid.UUID
+	Status         string // membership status
+	PermsVersion   int
+	Perms          permissions.Set
+	IsSupport      bool
+	SupportGrantID uuid.UUID
+	SupportScope   string
 }
 
 type principalKey struct{}
@@ -60,6 +66,13 @@ func From(ctx context.Context) (Access, bool) {
 
 // ErrNoMembership means the membership doesn't exist in that tenant.
 var ErrNoMembership = errors.New("membership not found")
+
+// Support access errors.
+var (
+	ErrSupportDenied       = errors.New("support access denied")
+	ErrSupportReadOnly     = errors.New("support access is read-only")
+	ErrSupportTenantClosed = errors.New("tenant is closed")
+)
 
 // Loader loads Access with a short Redis cache. Anything that changes a
 // membership's roles, branches or status must bump perms_version and call
@@ -172,4 +185,92 @@ func (c cached) toAccess(tenantID, membershipID uuid.UUID) Access {
 		PermsVersion: c.PermsVersion,
 		Perms:        permissions.NewSet(keys, c.IsOwner, c.AllBranches, c.BranchIDs),
 	}
+}
+
+// LoadSupportGrant validates a live time-boxed support grant for a platform
+// admin, enforces read-only HTTP semantics when scope='read', and synchronously
+// appends a platform_support audit row to the target tenant before data access.
+func (l *Loader) LoadSupportGrant(ctx context.Context, grantID, userID uuid.UUID, method, path string) (Access, error) {
+	var out Access
+	err := l.tx.WithScopeTx(ctx, uuid.Nil, userID, func(tx pgx.Tx) error {
+		var (
+			tenantID        uuid.UUID
+			scope           string
+			status          string
+			expiresAt       *time.Time
+			revokedAt       *time.Time
+			isPlatformAdmin bool
+			userStatus      string
+			tenantStatus    string
+		)
+		err := tx.QueryRow(ctx, `
+			SELECT g.tenant_id, g.scope, g.status, g.expires_at, g.revoked_at,
+			       u.is_platform_admin, u.status, t.status
+			FROM support_access_grants g
+			JOIN users u ON u.id = $2
+			JOIN tenants t ON t.id = g.tenant_id
+			WHERE g.id = $1 AND g.platform_user_id = $2`,
+			grantID, userID).Scan(&tenantID, &scope, &status, &expiresAt, &revokedAt, &isPlatformAdmin, &userStatus, &tenantStatus)
+		if errors.Is(err, pgx.ErrNoRows) {
+			return ErrSupportDenied
+		}
+		if err != nil {
+			return fmt.Errorf("load support grant: %w", err)
+		}
+		if !isPlatformAdmin || userStatus != "active" {
+			return ErrSupportDenied
+		}
+		if status != "approved" || revokedAt != nil || expiresAt == nil || !expiresAt.After(time.Now().UTC()) {
+			return ErrSupportDenied
+		}
+		if tenantStatus == "closed" {
+			return ErrSupportTenantClosed
+		}
+		if scope == "read" && method != http.MethodGet && method != http.MethodHead && method != http.MethodOptions {
+			return ErrSupportReadOnly
+		}
+
+		if err := database.SetScope(ctx, tx, tenantID, userID); err != nil {
+			return err
+		}
+		if err := audit.Record(ctx, tx, audit.Entry{
+			TenantID:   tenantID,
+			ActorType:  "platform_support",
+			ActorID:    userID,
+			Action:     "support.request",
+			EntityType: "support_access_grant",
+			EntityID:   grantID,
+			After: map[string]any{
+				"method": method,
+				"path":   path,
+				"scope":  scope,
+			},
+		}); err != nil {
+			return err
+		}
+
+		var permSet permissions.Set
+		if scope == "write" {
+			permSet = permissions.NewSet(nil, true, true, nil)
+		} else {
+			var keys []string
+			for _, p := range permissions.All() {
+				if strings.HasSuffix(p.Key, ".view") {
+					keys = append(keys, p.Key)
+				}
+			}
+			permSet = permissions.NewSet(keys, false, true, nil)
+		}
+		out = Access{
+			TenantID:       tenantID,
+			TenantStatus:   tenantStatus,
+			Status:         "active",
+			Perms:          permSet,
+			IsSupport:      true,
+			SupportGrantID: grantID,
+			SupportScope:   scope,
+		}
+		return nil
+	})
+	return out, err
 }

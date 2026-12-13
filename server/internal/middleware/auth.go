@@ -10,6 +10,8 @@ import (
 	"slices"
 	"strings"
 
+	"github.com/google/uuid"
+
 	"github.com/nexusos/nexusos/server/internal/access"
 	"github.com/nexusos/nexusos/server/internal/audit"
 	"github.com/nexusos/nexusos/server/internal/auth"
@@ -118,6 +120,41 @@ func RequireTenant(loader *access.Loader, log *slog.Logger) func(http.Handler) h
 			p, ok := access.PrincipalFrom(r.Context())
 			if !ok {
 				respond.Error(w, r, log, unauthenticated("UNAUTHENTICATED", "Sign in to continue."))
+				return
+			}
+			if grantHdr := strings.TrimSpace(r.Header.Get("X-Support-Grant-ID")); grantHdr != "" {
+				grantID, err := uuid.Parse(grantHdr)
+				if err != nil {
+					respond.Error(w, r, log, apperr.New(apperr.KindAuthorization, "SUPPORT_ACCESS_DENIED",
+						"Support access grant is invalid, expired, or revoked."))
+					return
+				}
+				a, err := loader.LoadSupportGrant(r.Context(), grantID, p.UserID, r.Method, r.URL.Path)
+				switch {
+				case errors.Is(err, access.ErrSupportDenied):
+					respond.Error(w, r, log, apperr.New(apperr.KindAuthorization, "SUPPORT_ACCESS_DENIED",
+						"Support access grant is invalid, expired, or revoked."))
+					return
+				case errors.Is(err, access.ErrSupportReadOnly):
+					respond.Error(w, r, log, apperr.New(apperr.KindAuthorization, "SUPPORT_READ_ONLY",
+						"This support grant is read-only."))
+					return
+				case errors.Is(err, access.ErrSupportTenantClosed):
+					respond.Error(w, r, log, apperr.New(apperr.KindAuthorization, "TENANT_SUSPENDED",
+						"This business is closed."))
+					return
+				case err != nil:
+					respond.Error(w, r, log, err)
+					return
+				}
+				ctx := access.WithAccess(r.Context(), a)
+				ctx = tenancy.With(ctx, tenancy.Context{
+					TenantID:       a.TenantID,
+					UserID:         p.UserID,
+					SupportGrantID: a.SupportGrantID,
+					SupportScope:   a.SupportScope,
+				})
+				next.ServeHTTP(w, r.WithContext(ctx))
 				return
 			}
 			if p.TenantID == [16]byte{} {

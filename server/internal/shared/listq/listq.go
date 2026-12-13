@@ -43,6 +43,26 @@ type Params struct {
 	idColumn string
 }
 
+// DefaultParams constructs Params with Spec's DefaultSort and IDColumn.
+func (spec Spec) DefaultParams(pageSize int) Params {
+	if pageSize < 1 || pageSize > MaxPageSize {
+		pageSize = DefaultPageSize
+	}
+	p := Params{Page: 1, PageSize: pageSize, idColumn: spec.IDColumn}
+	for _, raw := range strings.Split(spec.DefaultSort, ",") {
+		name := strings.TrimSpace(raw)
+		if name == "" {
+			continue
+		}
+		desc := strings.HasPrefix(name, "-")
+		name = strings.TrimPrefix(name, "-")
+		if expr, ok := spec.Sorts[name]; ok {
+			p.order = append(p.order, term{expr: expr, desc: desc})
+		}
+	}
+	return p
+}
+
 // Parse reads page, page_size, sort and q. Invalid values are a 422 with
 // field details.
 func Parse(r *http.Request, spec Spec) (Params, error) {

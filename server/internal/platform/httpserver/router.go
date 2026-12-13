@@ -38,6 +38,8 @@ type Deps struct {
 	Identity *identity.Handler
 	// Tenant lists modules whose routes need an authenticated user and an active tenant.
 	Tenant []TenantModule
+	// Platform lists modules mounted behind authentication for platform admins.
+	Platform []PlatformModule
 }
 
 // NewRouter builds the full route tree with the standard middleware chain.
@@ -52,7 +54,7 @@ func NewRouter(d Deps) http.Handler {
 	r.Use(cors.Handler(cors.Options{
 		AllowedOrigins:   d.AllowedOrigins,
 		AllowedMethods:   []string{http.MethodGet, http.MethodPost, http.MethodPut, http.MethodPatch, http.MethodDelete},
-		AllowedHeaders:   []string{"Authorization", "Content-Type", "X-Request-ID", "X-Branch-ID", "Idempotency-Key", "If-Match", "X-Requested-With", "Last-Event-ID"},
+		AllowedHeaders:   []string{"Authorization", "Content-Type", "X-Request-ID", "X-Branch-ID", "Idempotency-Key", "If-Match", "X-Requested-With", "Last-Event-ID", "X-Support-Grant-ID"},
 		ExposedHeaders:   []string{"X-Request-ID", "ETag", "Retry-After", "Idempotent-Replayed"},
 		AllowCredentials: true,
 		MaxAge:           600,
@@ -110,6 +112,12 @@ func NewRouter(d Deps) http.Handler {
 					m.Routes(tr)
 				}
 			})
+			api1.Group(func(pr chi.Router) {
+				pr.Use(authn)
+				for _, m := range d.Platform {
+					m.PlatformRoutes(pr)
+				}
+			})
 		})
 	})
 
@@ -137,4 +145,9 @@ type PublicModule interface {
 // without per-request deadline timeouts.
 type StreamModule interface {
 	StreamRoutes(r chi.Router)
+}
+
+// PlatformModule registers routes for platform administrators (no active tenant required).
+type PlatformModule interface {
+	PlatformRoutes(r chi.Router)
 }

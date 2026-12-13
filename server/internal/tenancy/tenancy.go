@@ -12,9 +12,11 @@ import (
 )
 
 type Context struct {
-	TenantID     uuid.UUID
-	UserID       uuid.UUID
-	MembershipID uuid.UUID
+	TenantID       uuid.UUID
+	UserID         uuid.UUID
+	MembershipID   uuid.UUID
+	SupportGrantID uuid.UUID
+	SupportScope   string
 }
 
 type ctxKey struct{}
