@@ -58,6 +58,18 @@ export const SETTINGS_PAGES = [
     path: 'settings/print-templates',
     permission: 'printing.template.view',
   },
+  {
+    key: 'settings/audit-logs',
+    label: 'Audit logs',
+    path: 'settings/audit-logs',
+    permission: 'audit.log.view',
+  },
+  {
+    key: 'settings/support-access',
+    label: 'Support access',
+    path: 'settings/support-access',
+    permission: 'tenant.settings.view',
+  },
 ] as const satisfies readonly NavItem[];
 
 export type SettingsPageKey = (typeof SETTINGS_PAGES)[number]['key'];

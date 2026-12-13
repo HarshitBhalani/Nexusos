@@ -70,6 +70,18 @@ import {
 } from '@/modules/billing';
 import { FinancialYearDetailPage, FinancialYearsPage } from '@/modules/finance';
 import { NotificationsPage } from '@/modules/notifications';
+import {
+  AuditLogsPage,
+  PlatformAuditLogsPage,
+  PlatformHealthPage,
+  PlatformLayout,
+  PlatformOnboardingPage,
+  PlatformSupportAccessPage,
+  PlatformTenantDetailPage,
+  PlatformTenantsPage,
+  RequirePlatformAdmin,
+  SupportAccessPage,
+} from '@/modules/platform';
 import { PrintTemplatesPage } from '@/modules/printing';
 import { ReportViewerPage, ReportsPage } from '@/modules/reports';
 import { TeamPage } from '@/modules/team';
@@ -293,6 +305,8 @@ const SETTINGS_COMPONENTS: Readonly<Record<SettingsPageKey, ComponentType>> = {
   'settings/team': TeamPage,
   'settings/order-types': OrderTypesPage,
   'settings/print-templates': PrintTemplatesPage,
+  'settings/audit-logs': AuditLogsPage,
+  'settings/support-access': SupportAccessPage,
 };
 
 /** Settings routes come from SETTINGS_PAGES, so the sidebar and the page gate share one permission. */
@@ -337,6 +351,26 @@ export const appRoutes: RouteObject[] = [
         element: <RequireAuth />,
         children: [
           { index: true, element: <HomeRedirect /> },
+          {
+            path: 'platform',
+            element: <RequirePlatformAdmin />,
+            children: [
+              {
+                element: <PlatformLayout />,
+                errorElement: <RouteErrorBoundary />,
+                children: [
+                  { index: true, element: <Navigate to="tenants" replace /> },
+                  { path: 'tenants', element: <PlatformTenantsPage /> },
+                  { path: 'tenants/:id', element: <PlatformTenantDetailPage /> },
+                  { path: 'onboarding', element: <PlatformOnboardingPage /> },
+                  { path: 'support-access', element: <PlatformSupportAccessPage /> },
+                  { path: 'audit-logs', element: <PlatformAuditLogsPage /> },
+                  { path: 'health', element: <PlatformHealthPage /> },
+                  { path: '*', element: <NotFoundPage /> },
+                ],
+              },
+            ],
+          },
           {
             path: 't/:tenantSlug',
             element: <TenantGate />,
