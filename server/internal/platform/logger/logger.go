@@ -7,8 +7,11 @@ import (
 	"strings"
 )
 
-// sensitiveKeys are attribute keys whose values are never written to logs.
-var sensitiveKeys = []string{"password", "token", "secret", "authorization", "cookie", "otp", "api_key"}
+// sensitiveKeys are attribute keys whose values are never written to logs (doc 14).
+var sensitiveKeys = []string{
+	"password", "token", "secret", "authorization", "cookie", "otp", "api_key",
+	"phone", "gstin", "tax_id", "pan", "fcm_token",
+}
 
 const redacted = "[REDACTED]"
 
