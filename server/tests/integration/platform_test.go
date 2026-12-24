@@ -9,6 +9,8 @@ import (
 	"time"
 
 	"github.com/google/uuid"
+
+	"github.com/nexusos/nexusos/server/internal/platform/database"
 )
 
 type auditLogItemDTO struct {
@@ -218,7 +220,7 @@ func TestPlatformAdminDirectorySuspendOnboardingAndHealth(t *testing.T) {
 func TestPlatformSupportAccessGrantsAndEnforcement(t *testing.T) {
 	a := newApp(t, relaxedPolicy())
 	w := newShopWorld(t, a, "Kiran Support Shop")
-	_, adminTok := makePlatformAdmin(t, a, "supportop")
+	admin, adminTok := makePlatformAdmin(t, a, "supportop")
 
 	var cust idv
 	a.do(t, "POST", "/customers", map[string]any{
@@ -246,6 +248,29 @@ func TestPlatformSupportAccessGrantsAndEnforcement(t *testing.T) {
 	if grant.Status != "requested" || grant.Scope != "read" || grant.DurationHours != 2 {
 		t.Fatalf("unexpected created grant: %+v", grant)
 	}
+
+	// The requester cannot approve their own grant even in SQL: in their own
+	// (platform) scope the row is read-only.
+	func() {
+		ctx := testCtx(t)
+		tx, err := pool(t, env.appURL, 1).Begin(ctx)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer func() { _ = tx.Rollback(ctx) }()
+		if err := database.SetScope(ctx, tx, uuid.Nil, admin.User.ID); err != nil {
+			t.Fatal(err)
+		}
+		var seen int
+		if err := tx.QueryRow(ctx, `SELECT count(*) FROM support_access_grants WHERE id = $1`, grant.ID).Scan(&seen); err != nil || seen != 1 {
+			t.Fatalf("requester should see own grant: %d %v", seen, err)
+		}
+		tag, err := tx.Exec(ctx, `UPDATE support_access_grants SET status = 'approved', approved_at = now(),
+			expires_at = now() + interval '1 hour' WHERE id = $1`, grant.ID)
+		if err != nil || tag.RowsAffected() != 0 {
+			t.Fatalf("requester self-approved in SQL: rows=%d err=%v", tag.RowsAffected(), err)
+		}
+	}()
 
 	// Duplicate pending request is blocked.
 	a.do(t, "POST", "/platform/support-access", map[string]any{
