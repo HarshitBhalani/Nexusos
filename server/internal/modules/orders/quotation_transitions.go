@@ -70,7 +70,7 @@ func (s *Service) finaliseDraftQuotation(ctx context.Context, tx pgx.Tx, before 
 	if err := vf.Err(); err != nil {
 		return "", err
 	}
-	priced, err := s.priceCartLines(ctx, tx, st.branchID, st.customerID, parsed, quotationSnapshots(before.Lines), false, nil)
+	priced, err := s.priceCartLines(ctx, tx, st.branchID, st.customerID, nil, parsed, quotationSnapshots(before.Lines), false, nil)
 	if err != nil {
 		return "", err
 	}
@@ -302,7 +302,7 @@ func (s *Service) ConvertQuotation(ctx context.Context, id uuid.UUID, in Convert
 			return err
 		}
 		// R4: keep every quoted line's price snapshot verbatim.
-		priced, err := s.priceCartLines(ctx, tx, st.branchID, st.customerID, parsed, quotationSnapshots(q.Lines), true, nil)
+		priced, err := s.priceCartLines(ctx, tx, st.branchID, st.customerID, nil, parsed, quotationSnapshots(q.Lines), true, nil)
 		if err != nil {
 			return err
 		}

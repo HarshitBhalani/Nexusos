@@ -91,8 +91,11 @@ func (s *Service) Confirm(ctx context.Context, id uuid.UUID, in ConfirmInput) (O
 		if before.Customer == nil && strings.TrimSpace(before.CustomerName) == "" {
 			f.Add("customer_name", "Enter who the order is for.")
 		}
-		if ot.RequiresDelivery && before.ShipTo == nil {
+		switch {
+		case ot.RequiresDelivery && before.ShipTo == nil:
 			f.Add("ship_to_address_id", "Choose where to deliver.")
+		case ot.RequiresDelivery && (before.ShipTo.StateCode == nil || *before.ShipTo.StateCode == ""):
+			f.Add("ship_to_address_id", "The delivery address needs a state to decide GST.")
 		}
 		if err := f.Err(); err != nil {
 			return err

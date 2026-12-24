@@ -130,7 +130,12 @@ func (s *Service) CreateDraftInvoice(ctx context.Context, in DraftInvoiceInput) 
 			return err
 		}
 
-		b, err := s.build(ctx, tx, buildOpts{branchID: in.BranchID, customerID: custID, channel: "bulk"}, orderLines)
+		deliveryState, err := OrderDeliveryStateTx(ctx, tx, orderIDs)
+		if err != nil {
+			return err
+		}
+		b, err := s.build(ctx, tx, buildOpts{branchID: in.BranchID, customerID: custID, channel: "bulk",
+			deliveryState: deliveryState}, orderLines)
 		if err != nil {
 			return err
 		}

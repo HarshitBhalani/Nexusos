@@ -286,11 +286,19 @@ func (s *Service) priceLines(ctx context.Context, tx pgx.Tx, st state, parsed []
 		existingLines = orderSnapshots(existing.Lines)
 		keepSnapshots = existing.Status != StatusDraft || existing.QuotationID != nil
 	}
-	return s.priceCartLines(ctx, tx, st.branchID, st.customerID, parsed, existingLines, keepSnapshots, date)
+	ot, err := loadType(ctx, tx, st.typeID)
+	if err != nil {
+		return billing.PricedCart{}, err
+	}
+	var deliveryState *string
+	if ot.RequiresDelivery && st.shipTo != nil && st.shipTo.StateCode != nil && *st.shipTo.StateCode != "" {
+		deliveryState = st.shipTo.StateCode
+	}
+	return s.priceCartLines(ctx, tx, st.branchID, st.customerID, deliveryState, parsed, existingLines, keepSnapshots, date)
 }
 
 func (s *Service) priceCartLines(ctx context.Context, tx pgx.Tx, branchID uuid.UUID, customerID *uuid.UUID,
-	parsed []parsedLine, existingLines []snapshotLine, keepSnapshots bool, date *time.Time) (billing.PricedCart, error) {
+	deliveryState *string, parsed []parsedLine, existingLines []snapshotLine, keepSnapshots bool, date *time.Time) (billing.PricedCart, error) {
 	byID := map[uuid.UUID]*snapshotLine{}
 	for i := range existingLines {
 		byID[existingLines[i].id] = &existingLines[i]
@@ -348,7 +356,7 @@ func (s *Service) priceCartLines(ctx context.Context, tx pgx.Tx, branchID uuid.U
 		return billing.PricedCart{}, errForbidden("You can't change prices on orders.")
 	}
 	return s.billing.PriceCartTx(ctx, tx, billing.CartInput{BranchID: branchID, CustomerID: customerID,
-		Channel: "bulk", Date: date, Lines: lines})
+		Channel: "bulk", Date: date, DeliveryState: deliveryState, Lines: lines})
 }
 
 // writeOrder stores the header and lines of a priced order: lines with an id

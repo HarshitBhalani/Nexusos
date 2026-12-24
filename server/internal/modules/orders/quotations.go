@@ -459,7 +459,7 @@ func (s *Service) CreateQuotation(ctx context.Context, in QuotationInput) (Quota
 		if err := resolveParty(ctx, tx, &st); err != nil {
 			return err
 		}
-		priced, err := s.priceCartLines(ctx, tx, st.branchID, st.customerID, parsed, nil, false, nil)
+		priced, err := s.priceCartLines(ctx, tx, st.branchID, st.customerID, nil, parsed, nil, false, nil)
 		if err != nil {
 			return err
 		}
@@ -599,7 +599,7 @@ func (s *Service) UpdateQuotation(ctx context.Context, id uuid.UUID, in Quotatio
 				return err
 			}
 		}
-		priced, err := s.priceCartLines(ctx, tx, st.branchID, st.customerID, parsed, quotationSnapshots(before.Lines), false, nil)
+		priced, err := s.priceCartLines(ctx, tx, st.branchID, st.customerID, nil, parsed, quotationSnapshots(before.Lines), false, nil)
 		if err != nil {
 			return err
 		}
@@ -748,7 +748,7 @@ func (s *Service) QuoteQuotation(ctx context.Context, in QuotationInput) (billin
 		if err := resolveParty(ctx, tx, &st); err != nil {
 			return err
 		}
-		priced, err := s.priceCartLines(ctx, tx, st.branchID, st.customerID, parsed, nil, false, nil)
+		priced, err := s.priceCartLines(ctx, tx, st.branchID, st.customerID, nil, parsed, nil, false, nil)
 		q = priced.Quote
 		return err
 	})

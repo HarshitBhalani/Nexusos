@@ -186,6 +186,10 @@ type buildOpts struct {
 	customerID *uuid.UUID
 	channel    string
 	date       *time.Time
+	// deliveryState is set when the supplier moves the goods to the
+	// customer (bulk delivery orders): place of supply is where the
+	// movement ends (R6), not the branch.
+	deliveryState *string
 }
 
 // needs reports which special permissions a cart uses.
@@ -369,8 +373,13 @@ func (s *Service) build(ctx context.Context, tx pgx.Tx, in buildOpts, lines []cl
 	for i, l := range lines {
 		evalLines[i] = taxes.EvaluateLine{Key: fmt.Sprint(i), VariantID: l.variantID, TaxableValue: "0"}
 	}
-	b.prep, err = s.taxes.PrepareTx(ctx, tx, taxes.EvaluateInput{BranchID: in.branchID, CustomerID: in.customerID,
-		Lines: evalLines}, date)
+	evalIn := taxes.EvaluateInput{BranchID: in.branchID, CustomerID: in.customerID, Lines: evalLines}
+	if in.deliveryState != nil {
+		evalIn.SupplierMovesGoods = true
+		evalIn.MovementTerminationState = in.deliveryState
+		evalIn.DeliveryAddressState = in.deliveryState
+	}
+	b.prep, err = s.taxes.PrepareTx(ctx, tx, evalIn, date)
 	if err != nil {
 		return b, err
 	}

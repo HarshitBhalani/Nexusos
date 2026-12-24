@@ -337,3 +337,79 @@ func TestOrderDispatchAndHandover(t *testing.T) {
 		}
 	})
 }
+
+// R6: when the supplier delivers, place of supply is where the movement ends
+// (the ship-to state), not the branch. An out-of-state delivery is IGST on the
+// order and on the dispatch invoice; the same customer collecting at the
+// branch stays intra-state.
+func TestDeliveryOrderPlaceOfSupply(t *testing.T) {
+	a := newApp(t, relaxedPolicy())
+	w := newShopWorld(t, a, "Interstate Traders")
+	tok := w.tok
+	dc := orderTypeByKey(t, a, tok, "dc")
+	pickup := orderTypeByKey(t, a, tok, "pickup")
+
+	var cust customerDTO
+	a.do(t, "POST", "/customers", map[string]any{
+		"name": "Bengaluru Retail", "type": "business", "credit_limit": "100000", "state_code": "27",
+		"addresses": []map[string]any{
+			{"label": "Head office", "line1": "1 Nariman Pt", "city": "Mumbai", "state_code": "27", "is_default_billing": true},
+			{"label": "Store", "line1": "5 MG Road", "city": "Bengaluru", "state_code": "29"},
+		},
+	}, tok).must(t, 201).into(t, &cust)
+	var storeAddr string
+	for _, ad := range cust.Addresses {
+		if ad.Line1 == "5 MG Road" {
+			storeAddr = ad.ID
+		}
+	}
+	if storeAddr == "" {
+		t.Fatalf("no Karnataka address in %+v", cust.Addresses)
+	}
+
+	type taxView struct {
+		PlaceOfSupplyState string `json:"place_of_supply_state"`
+		InterState         bool   `json:"inter_state"`
+		CGSTTotal          string `json:"cgst_total"`
+		IGSTTotal          string `json:"igst_total"`
+	}
+	create := func(typeID string, shipTo *string) (orderDTO, taxView) {
+		body := map[string]any{"order_type_id": typeID, "branch_id": w.b1, "customer_id": cust.ID,
+			"lines": []any{oline(w.tea, "2")}}
+		if shipTo != nil {
+			body["ship_to_address_id"] = *shipTo
+		}
+		var o orderDTO
+		a.do(t, "POST", "/orders", body, tok).must(t, 201).into(t, &o)
+		r := a.do(t, "POST", "/orders/"+o.ID+"/confirm", map[string]any{"version": o.Version}, tok).must(t, 200)
+		r.into(t, &o)
+		var tv taxView
+		r.into(t, &tv)
+		return o, tv
+	}
+
+	ord, tv := create(dc.ID, &storeAddr)
+	if tv.PlaceOfSupplyState != "29" || !tv.InterState || decEq(tv.IGSTTotal, "0") || !decEq(tv.CGSTTotal, "0") {
+		t.Fatalf("delivery to Karnataka should be IGST with place of supply 29, got %+v", tv)
+	}
+
+	var d dispatchDTO
+	a.do(t, "POST", "/dispatches", map[string]any{
+		"branch_id": w.b1,
+		"lines":     []any{map[string]any{"order_id": ord.ID, "order_item_id": ord.Lines[0].ID, "qty": "2"}},
+	}, tok.with("disp-pos-"+ord.ID)).must(t, 201).into(t, &d)
+	if d.InvoiceID == nil {
+		t.Fatalf("expected a dispatch invoice, got %+v", d)
+	}
+	var inv taxView
+	a.do(t, "GET", "/invoices/"+*d.InvoiceID, nil, tok).must(t, 200).into(t, &inv)
+	if inv.PlaceOfSupplyState != "29" || !inv.InterState || decEq(inv.IGSTTotal, "0") {
+		t.Fatalf("dispatch invoice should carry IGST with place of supply 29, got %+v", inv)
+	}
+
+	// Collected at the branch: over-the-counter rules, intra-state.
+	_, tvPick := create(pickup.ID, nil)
+	if tvPick.PlaceOfSupplyState != "27" || tvPick.InterState || decEq(tvPick.CGSTTotal, "0") {
+		t.Fatalf("pickup at the Maharashtra branch should be intra-state, got %+v", tvPick)
+	}
+}

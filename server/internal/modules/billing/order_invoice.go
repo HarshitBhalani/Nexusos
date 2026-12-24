@@ -98,7 +98,16 @@ func (s *Service) CreateOrderInvoiceTx(ctx context.Context, tx pgx.Tx, in OrderI
 			snapshot:    &snap,
 		}
 	}
-	b, err := s.build(ctx, tx, buildOpts{branchID: in.BranchID, customerID: in.CustomerID, channel: "bulk"}, cleanLines)
+	invOrderIDs := make([]uuid.UUID, 0, len(in.Lines))
+	for _, l := range in.Lines {
+		invOrderIDs = append(invOrderIDs, l.OrderID)
+	}
+	deliveryState, err := OrderDeliveryStateTx(ctx, tx, invOrderIDs)
+	if err != nil {
+		return InvoiceDetail{}, err
+	}
+	b, err := s.build(ctx, tx, buildOpts{branchID: in.BranchID, customerID: in.CustomerID, channel: "bulk",
+		deliveryState: deliveryState}, cleanLines)
 	if err != nil {
 		return InvoiceDetail{}, err
 	}

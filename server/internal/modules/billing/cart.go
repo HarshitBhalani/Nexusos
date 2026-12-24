@@ -37,7 +37,10 @@ type CartInput struct {
 	CustomerID *uuid.UUID
 	Channel    string
 	Date       *time.Time
-	Lines      []CartLine
+	// DeliveryState is the ship-to state when the supplier delivers the
+	// goods; nil means the goods are collected at the branch.
+	DeliveryState *string
+	Lines         []CartLine
 }
 
 // PricedCart is a cart priced and taxed in the caller's transaction. Field
@@ -59,7 +62,7 @@ func (s *Service) PriceCartTx(ctx context.Context, tx pgx.Tx, in CartInput) (Pri
 			discountPct: l.DiscountPercent, snapshot: l.Snapshot}
 	}
 	b, err := s.build(ctx, tx, buildOpts{branchID: in.BranchID, customerID: in.CustomerID, channel: in.Channel,
-		date: in.Date}, lines)
+		date: in.Date, deliveryState: in.DeliveryState}, lines)
 	if err != nil {
 		return PricedCart{}, err
 	}
