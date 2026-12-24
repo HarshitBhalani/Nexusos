@@ -58,7 +58,7 @@ func TestReportsCatalogueQueriesAndReconciliation(t *testing.T) {
 	a.do(t, "GET", "/reports", nil, invMgr).must(t, 200).into(t, &invCats)
 	a.do(t, "GET", "/reports", nil, driver).must(t, 200).into(t, &drvCats)
 
-	if len(ownerCats) != 8 || len(salesCats) != 3 || len(invCats) != 1 || len(drvCats) != 0 {
+	if len(ownerCats) != 13 || len(salesCats) != 7 || len(invCats) != 2 || len(drvCats) != 0 {
 		t.Fatalf("unexpected catalogue counts owner=%d sales=%d inv=%d driver=%d",
 			len(ownerCats), len(salesCats), len(invCats), len(drvCats))
 	}
@@ -191,6 +191,43 @@ func TestReportsCatalogueQueriesAndReconciliation(t *testing.T) {
 		a.do(t, "GET", "/reports/sales_by_product?branch_id="+w.b1, nil, b1Mgr).must(t, 200).into(t, &sp)
 		if sp.Totals["returned_qty"] != "1.00" || sp.Totals["net_qty"] != "3.00" || sp.Totals["tax_total"] != netTax {
 			t.Fatalf("sales_by_product not net of credit note: %+v", sp.Totals)
+		}
+
+		netSales := sub(inv.GrandTotal, cn.GrandTotal)
+		var byCust reportResultDTO
+		a.do(t, "GET", "/reports/sales_by_customer?branch_id="+w.b1, nil, b1Mgr).must(t, 200).into(t, &byCust)
+		if len(byCust.Rows) != 1 || byCust.Rows[0]["customer_name"] != "Star Mart" ||
+			byCust.Totals["net_sales"] != netSales || byCust.Totals["credited"] != cn.GrandTotal ||
+			byCust.Totals["tax_total"] != netTax || fmt.Sprint(byCust.Rows[0]["invoice_count"]) != "1" {
+			t.Fatalf("sales_by_customer mismatch: %+v (want net %s)", byCust, netSales)
+		}
+		var byBranch reportResultDTO
+		a.do(t, "GET", "/reports/sales_by_branch", nil, b1Mgr).must(t, 200).into(t, &byBranch)
+		if len(byBranch.Rows) != 1 || byBranch.Totals["net_sales"] != netSales || byBranch.Totals["taxable_value"] != netTaxable {
+			t.Fatalf("sales_by_branch mismatch: %+v", byBranch)
+		}
+
+		var cnr reportResultDTO
+		a.do(t, "GET", "/reports/credit_note_register?q=damaged", nil, b1Mgr).must(t, 200).into(t, &cnr)
+		if len(cnr.Rows) != 1 || cnr.Rows[0]["invoice_number"] != *inv.Number || cnr.Totals["grand_total"] != cn.GrandTotal {
+			t.Fatalf("credit_note_register mismatch: %+v", cnr)
+		}
+
+		var moves reportResultDTO
+		a.do(t, "GET", "/reports/stock_movement_register?branch_id="+w.b1+"&status=sale_return", nil, invMgr).
+			must(t, 200).into(t, &moves)
+		if len(moves.Rows) != 1 || moves.Rows[0]["qty"] != "1.00" || moves.Totals["qty"] != "1.00" {
+			t.Fatalf("stock_movement_register mismatch: %+v", moves)
+		}
+		if _, summed := moves.Totals["balance_after"]; summed {
+			t.Fatal("balance_after must not be totalled")
+		}
+		a.do(t, "GET", "/reports/stock_movement_register?branch_id="+w.b2, nil, invMgr).code(t, 403, "BRANCH_ACCESS_DENIED")
+
+		var dr reportResultDTO
+		a.do(t, "GET", "/reports/delivery_register", nil, sales).must(t, 200).into(t, &dr)
+		if len(dr.Rows) != 0 || fmt.Sprint(dr.Totals["stop_count"]) != "0" {
+			t.Fatalf("delivery_register should be empty: %+v", dr)
 		}
 	})
 }

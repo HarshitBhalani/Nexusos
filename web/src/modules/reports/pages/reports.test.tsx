@@ -238,3 +238,65 @@ describe('Reports: catalogue, dynamic viewer & exports', () => {
     expect(await screen.findByText('Report · sales register', {}, FIND_OPTS)).toBeInTheDocument();
   });
 });
+
+describe('Reports: register filters', () => {
+  it('filters the stock movement register by movement type', async () => {
+    const user = userEvent.setup();
+    const def = {
+      ...SALES_REGISTER_DEF,
+      key: 'stock_movement_register',
+      name: 'Stock Movement Register',
+      category: 'inventory',
+      permission: 'reports.inventory.view',
+      default_sort: '-occurred_on',
+      sorts: ['occurred_on', 'sku', 'qty'],
+      filters: [{ key: 'status', label: 'Movement type', type: 'enum' }],
+      columns: [
+        { key: 'occurred_on', label: 'Date', type: 'date' },
+        { key: 'sku', label: 'SKU', type: 'string' },
+        { key: 'movement_type', label: 'Type', type: 'string' },
+        { key: 'qty', label: 'Qty', type: 'number', align: 'right' },
+      ],
+    };
+    api = mockAppApi({
+      session: authSession(),
+      handle: (req: MockRequest) => {
+        if (req.method === 'GET' && req.path === '/api/v1/reports/stock_movement_register') {
+          return {
+            status: 200,
+            body: {
+              success: true,
+              data: {
+                report: def,
+                rows: [
+                  {
+                    occurred_on: '2026-12-10',
+                    sku: 'TEA-1',
+                    movement_type: 'sale_return',
+                    qty: '1.00',
+                  },
+                ],
+                totals: { movement_count: 1, qty: '1.00' },
+              },
+              meta: { page: 1, page_size: 25, total: 1, total_pages: 1 },
+            },
+          };
+        }
+        return undefined;
+      },
+    });
+
+    renderApp('/t/acme/management/reports/stock_movement_register');
+    expect(await screen.findByText('TEA-1', {}, FIND_OPTS)).toBeInTheDocument();
+    await user.click(screen.getByRole('combobox', { name: 'Movement type' }));
+    await user.click(await screen.findByTitle('Sale return', {}, FIND_OPTS));
+    await waitFor(() => {
+      const calls = api?.callsTo('GET', '/api/v1/reports/stock_movement_register') ?? [];
+      expect(
+        calls.some(
+          (c) => (c.config.params as Record<string, string> | undefined)?.status === 'sale_return',
+        ),
+      ).toBe(true);
+    });
+  });
+});

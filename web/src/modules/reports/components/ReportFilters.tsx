@@ -39,6 +39,31 @@ const ENUM_OPTIONS: Readonly<Record<string, ReadonlyArray<{ value: string; label
 };
 
 function statusOptionsFor(reportKey: string): ReadonlyArray<{ value: string; label: string }> {
+  if (reportKey === 'stock_movement_register') {
+    return [
+      { value: 'opening', label: 'Opening' },
+      { value: 'sale', label: 'Sale' },
+      { value: 'sale_return', label: 'Sale return' },
+      { value: 'dispatch', label: 'Dispatch' },
+      { value: 'delivery', label: 'Delivery' },
+      { value: 'handover', label: 'Handover' },
+      { value: 'adjustment', label: 'Adjustment' },
+      { value: 'transfer_out', label: 'Transfer out' },
+      { value: 'transfer_in', label: 'Transfer in' },
+      { value: 'damage', label: 'Damage' },
+      { value: 'production_in', label: 'Production in' },
+      { value: 'production_out', label: 'Production out' },
+    ];
+  }
+  if (reportKey === 'delivery_register') {
+    return [
+      { value: 'pending', label: 'Pending' },
+      { value: 'out', label: 'Out for delivery' },
+      { value: 'delivered', label: 'Delivered' },
+      { value: 'failed', label: 'Failed' },
+      { value: 'returned', label: 'Returned' },
+    ];
+  }
   if (reportKey === 'collections_register') {
     return [
       { value: 'recorded', label: 'Recorded' },

@@ -31,6 +31,16 @@ func execReport(ctx context.Context, tx pgx.Tx, def Definition, f Filter, sortRa
 		return runStockValuation(ctx, tx, def, f, sortRaw, limit, offset, sc)
 	case "order_fulfilment":
 		return runOrderFulfilment(ctx, tx, def, f, sortRaw, limit, offset, sc)
+	case "sales_by_customer":
+		return runSalesByCustomer(ctx, tx, def, f, sortRaw, limit, offset, sc)
+	case "sales_by_branch":
+		return runSalesByBranch(ctx, tx, def, f, sortRaw, limit, offset, sc)
+	case "credit_note_register":
+		return runCreditNoteRegister(ctx, tx, def, f, sortRaw, limit, offset, sc)
+	case "stock_movement_register":
+		return runStockMovementRegister(ctx, tx, def, f, sortRaw, limit, offset, sc)
+	case "delivery_register":
+		return runDeliveryRegister(ctx, tx, def, f, sortRaw, limit, offset, sc)
 	default:
 		return ReportResult{Report: def, Rows: []map[string]any{}, Totals: map[string]any{}}, 0, nil
 	}
