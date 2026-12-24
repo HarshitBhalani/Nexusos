@@ -339,6 +339,16 @@ func TestFCMDevicesAndInvalidTokenCleanup(t *testing.T) {
 		"fcm_token": "stale-fcm-token-999999", "platform": "android", "device_name": "Old Phone",
 	}, w.tok).must(t, 201)
 
+	// The same device token can be registered in another tenant (a person signed
+	// in to two shops on one browser) without touching this tenant's row.
+	other := a.signUp(t, uniqueEmail("push-other"), "Other Push Shop")
+	a.do(t, "POST", "/notifications/devices", map[string]any{
+		"fcm_token": "valid-fcm-token-123456", "platform": "web", "device_name": "Shared Desk",
+	}, call{token: other.AccessToken}).must(t, 201)
+	a.do(t, "POST", "/notifications/devices", map[string]any{
+		"fcm_token": "valid-fcm-token-123456", "platform": "web", "device_name": "Chrome Desk",
+	}, w.tok).must(t, 201)
+
 	var mu sync.Mutex
 	var attemptedTokens []string
 	fcmSrv := httptest.NewServer(http.HandlerFunc(func(rw http.ResponseWriter, r *http.Request) {

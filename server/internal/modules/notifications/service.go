@@ -428,9 +428,8 @@ func (s *Service) RegisterDevice(ctx context.Context, in RegisterDeviceInput) (D
 		return tx.QueryRow(ctx, `INSERT INTO notification_devices
 			(id, tenant_id, user_id, fcm_token, platform, device_name, last_seen_at, revoked_at)
 			VALUES ($1, $2, $3, $4, $5, $6, now(), NULL)
-			ON CONFLICT (fcm_token) DO UPDATE
-			SET tenant_id = EXCLUDED.tenant_id,
-			    user_id = EXCLUDED.user_id,
+			ON CONFLICT (tenant_id, fcm_token) DO UPDATE
+			SET user_id = EXCLUDED.user_id,
 			    platform = EXCLUDED.platform,
 			    device_name = EXCLUDED.device_name,
 			    last_seen_at = now(),
