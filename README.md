@@ -125,5 +125,8 @@ API, worker and scheduler read the same variables.
 | `LOG_LEVEL` / `LOG_FORMAT` | | `info` / `json` |
 | `DB_MAX_CONNS` | | `20` |
 | `REQUEST_TIMEOUT` / `SHUTDOWN_TIMEOUT` | | `30s` / `30s` |
+| `FCM_CREDENTIALS_FILE` | push in staging/production | none (push off). Path to a Google service-account JSON key with the Firebase Messaging scope; the worker mints and refreshes access tokens from it |
+| `FCM_PROJECT_ID` | | taken from the key file |
+| `FCM_ENDPOINT` / `FCM_ACCESS_TOKEN` | | none. Local testing against a fake FCM endpoint only |
 
 Invalid configuration stops the process at startup with a list of every problem.

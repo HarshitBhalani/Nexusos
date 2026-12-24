@@ -213,13 +213,30 @@ func registerDataTasks(ctx context.Context, cfg config.Config, platformPool *pgx
 	finance.NewService(txm, nil).Register(mux, log)
 
 	var pushSender notifications.PushSender = notifications.NoopPushSender{}
-	if cfg.FCM.ProjectID != "" || cfg.FCM.Endpoint != "" {
+	if cfg.FCM.CredentialsFile != "" {
+		raw, err := os.ReadFile(cfg.FCM.CredentialsFile)
+		if err != nil {
+			return fmt.Errorf("read FCM credentials: %w", err)
+		}
+		sa, key, err := notifications.ParseServiceAccount(raw)
+		if err != nil {
+			return err
+		}
+		project := cfg.FCM.ProjectID
+		if project == "" {
+			project = sa.ProjectID
+		}
+		tokens := &notifications.ServiceAccountTokens{Account: sa, Key: key}
+		pushSender = &notifications.FCMSender{ProjectID: project, Endpoint: cfg.FCM.Endpoint, AccessToken: tokens.Token}
+		log.Info("push delivery enabled", "project", project)
+	} else if cfg.FCM.ProjectID != "" || cfg.FCM.Endpoint != "" {
 		tok := cfg.FCM.AccessToken
 		pushSender = &notifications.FCMSender{
 			ProjectID:   cfg.FCM.ProjectID,
 			Endpoint:    cfg.FCM.Endpoint,
 			AccessToken: func(context.Context) (string, error) { return tok, nil },
 		}
+		log.Warn("push uses a fixed FCM_ACCESS_TOKEN; set FCM_CREDENTIALS_FILE for real delivery")
 	}
 	notifSvc := notifications.NewService(txm, platformPool, events.NewRedisBus(rdb), log,
 		notifications.WithPushSender(pushSender))

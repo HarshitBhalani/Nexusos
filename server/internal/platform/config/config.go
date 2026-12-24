@@ -85,7 +85,12 @@ type Mail struct {
 
 // FCM configures Firebase Cloud Messaging HTTP v1 push delivery (optional).
 type FCM struct {
-	ProjectID   string
+	ProjectID string
+	// CredentialsFile is a Google service-account JSON key; access tokens are
+	// minted from it and refreshed before they expire.
+	CredentialsFile string
+	// AccessToken is a fixed bearer token, for local testing against a fake
+	// endpoint only: real FCM tokens expire after an hour.
 	AccessToken string
 	Endpoint    string
 }
@@ -202,9 +207,13 @@ func load(lookup func(string) (string, bool)) (Config, error) {
 	cfg.Mail, errs = loadMail(get, cfg, errs)
 	cfg.Storage, errs = loadStorage(get, cfg, errs)
 	cfg.FCM = FCM{
-		ProjectID:   get("FCM_PROJECT_ID", ""),
-		AccessToken: get("FCM_ACCESS_TOKEN", ""),
-		Endpoint:    get("FCM_ENDPOINT", ""),
+		ProjectID:       get("FCM_PROJECT_ID", ""),
+		CredentialsFile: get("FCM_CREDENTIALS_FILE", ""),
+		AccessToken:     get("FCM_ACCESS_TOKEN", ""),
+		Endpoint:        get("FCM_ENDPOINT", ""),
+	}
+	if cfg.IsProduction() && (cfg.FCM.ProjectID != "" || cfg.FCM.CredentialsFile != "") && cfg.FCM.CredentialsFile == "" {
+		errs = append(errs, errors.New("FCM_CREDENTIALS_FILE is required for push in staging and production"))
 	}
 	cfg.TenantDatabaseURL = get("TENANT_DATABASE_URL", "")
 
