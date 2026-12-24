@@ -15,6 +15,7 @@ type Context struct {
 	TenantID       uuid.UUID
 	UserID         uuid.UUID
 	MembershipID   uuid.UUID
+	SessionID      uuid.UUID // the signed-in session; uuid.Nil for background work
 	SupportGrantID uuid.UUID
 	SupportScope   string
 }

@@ -426,19 +426,27 @@ func (s *Service) RegisterDevice(ctx context.Context, in RegisterDeviceInput) (D
 		t := rowops.Tenancy(ctx)
 		id := uuid.Must(uuid.NewV7())
 		return tx.QueryRow(ctx, `INSERT INTO notification_devices
-			(id, tenant_id, user_id, fcm_token, platform, device_name, last_seen_at, revoked_at)
-			VALUES ($1, $2, $3, $4, $5, $6, now(), NULL)
+			(id, tenant_id, user_id, fcm_token, platform, device_name, session_id, last_seen_at, revoked_at)
+			VALUES ($1, $2, $3, $4, $5, $6, $7, now(), NULL)
 			ON CONFLICT (tenant_id, fcm_token) DO UPDATE
 			SET user_id = EXCLUDED.user_id,
 			    platform = EXCLUDED.platform,
 			    device_name = EXCLUDED.device_name,
+			    session_id = EXCLUDED.session_id,
 			    last_seen_at = now(),
 			    revoked_at = NULL
 			RETURNING id, platform, device_name, last_seen_at, revoked_at, created_at`,
-			id, t.TenantID, t.UserID, tok, plat, name).
+			id, t.TenantID, t.UserID, tok, plat, name, nullableID(t.SessionID)).
 			Scan(&out.ID, &out.Platform, &out.DeviceName, &out.LastSeenAt, &out.RevokedAt, &out.CreatedAt)
 	})
 	return out, err
+}
+
+func nullableID(id uuid.UUID) *uuid.UUID {
+	if id == uuid.Nil {
+		return nil
+	}
+	return &id
 }
 
 func (s *Service) RevokeDevice(ctx context.Context, token string) error {

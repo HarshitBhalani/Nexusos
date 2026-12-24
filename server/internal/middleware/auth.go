@@ -151,6 +151,7 @@ func RequireTenant(loader *access.Loader, log *slog.Logger) func(http.Handler) h
 				ctx = tenancy.With(ctx, tenancy.Context{
 					TenantID:       a.TenantID,
 					UserID:         p.UserID,
+					SessionID:      p.SessionID,
 					SupportGrantID: a.SupportGrantID,
 					SupportScope:   a.SupportScope,
 				})
@@ -187,7 +188,7 @@ func RequireTenant(loader *access.Loader, log *slog.Logger) func(http.Handler) h
 				return
 			}
 			ctx := access.WithAccess(r.Context(), a)
-			ctx = tenancy.With(ctx, tenancy.Context{TenantID: p.TenantID, UserID: p.UserID, MembershipID: p.MembershipID})
+			ctx = tenancy.With(ctx, tenancy.Context{TenantID: p.TenantID, UserID: p.UserID, MembershipID: p.MembershipID, SessionID: p.SessionID})
 			next.ServeHTTP(w, r.WithContext(ctx))
 		})
 	}

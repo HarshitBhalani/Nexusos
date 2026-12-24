@@ -183,6 +183,11 @@ func (s *Service) setPassword(ctx context.Context, tx pgx.Tx, userID uuid.UUID, 
 	if _, err := tx.Exec(ctx, `DELETE FROM refresh_tokens WHERE session_id = ANY($1)`, ids); err != nil {
 		return nil, err
 	}
+	// Signed-out devices must stop receiving pushes: revoke every push token
+	// of the user except those registered by the session that stays signed in.
+	if err := revokeUserDevices(ctx, tx, userID, keep, false); err != nil {
+		return nil, err
+	}
 	err = audit.Record(ctx, tx, audit.Entry{ActorID: userID, Action: "user.password_changed",
 		EntityType: "user", EntityID: userID, After: map[string]any{"sessions_revoked": len(ids)}})
 	return ids, err

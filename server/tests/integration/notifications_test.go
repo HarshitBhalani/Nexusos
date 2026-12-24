@@ -407,3 +407,56 @@ func TestFCMDevicesAndInvalidTokenCleanup(t *testing.T) {
 	a.do(t, "DELETE", "/notifications/devices/valid-fcm-token-123456", nil, w.tok).must(t, 204)
 	a.do(t, "DELETE", "/notifications/devices/stale-fcm-token-999999", nil, w.tok).must(t, 204)
 }
+
+// A push token stops receiving pushes when the session that registered it
+// signs out: on logout, on a password change (other sessions) and on a reset.
+func TestPushDevicesFollowSessions(t *testing.T) {
+	a := newApp(t, relaxedPolicy())
+	email := uniqueEmail("push-sessions")
+	first := a.signUp(t, email, "Session Push Shop")
+	second := a.login(t, email, testPassword)
+	third := a.login(t, email, testPassword)
+	for i, s := range []session{first, second, third} {
+		a.do(t, "POST", "/notifications/devices", map[string]any{
+			"fcm_token": "session-device-token-" + strconv.Itoa(i), "platform": "web",
+		}, call{token: s.AccessToken}).must(t, 201)
+	}
+	db := pool(t, env.ownerURL, 1)
+	revoked := func() map[string]bool {
+		t.Helper()
+		rows, err := db.Query(testCtx(t), `SELECT fcm_token, revoked_at IS NOT NULL FROM notification_devices
+			WHERE user_id = $1`, first.User.ID)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer rows.Close()
+		out := map[string]bool{}
+		for rows.Next() {
+			var tok string
+			var r bool
+			if err := rows.Scan(&tok, &r); err != nil {
+				t.Fatal(err)
+			}
+			out[strings.TrimPrefix(tok, "session-device-token-")] = r
+		}
+		return out
+	}
+
+	a.do(t, "POST", "/auth/logout", nil, call{cookie: third.cookie, headers: csrf}).must(t, 204)
+	if got := revoked(); !got["2"] || got["0"] || got["1"] {
+		t.Fatalf("after logout: %v", got)
+	}
+
+	a.do(t, "PUT", "/me/password", map[string]any{"current_password": testPassword, "new_password": "Tamarind-Compass-19"},
+		call{token: first.AccessToken}).must(t, 204)
+	if got := revoked(); got["0"] || !got["1"] {
+		t.Fatalf("after password change: %v", got)
+	}
+
+	a.do(t, "POST", "/auth/password/forgot", map[string]any{"email": email}, call{}).must(t, 202)
+	code := a.mail.last(t, email, "password_reset_code").Data["code"]
+	a.do(t, "POST", "/auth/password/reset", map[string]any{"email": email, "code": code, "new_password": "Monsoon-Abacus-77"}, call{}).must(t, 204)
+	if got := revoked(); !got["0"] || !got["1"] || !got["2"] {
+		t.Fatalf("after reset: %v", got)
+	}
+}

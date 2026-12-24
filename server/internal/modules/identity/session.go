@@ -219,21 +219,23 @@ func (s *Service) Logout(ctx context.Context, rawToken string) error {
 	if rawToken == "" {
 		return nil
 	}
-	var sessionID uuid.UUID
+	var sessionID, userID uuid.UUID
 	err := s.tx.WithTx(ctx, func(tx pgx.Tx) error {
 		err := tx.QueryRow(ctx, `
 			UPDATE sessions s SET revoked_at = now(), revoked_reason = 'logout'
 			FROM refresh_tokens rt
 			WHERE rt.token_hash = $1 AND rt.session_id = s.id AND s.revoked_at IS NULL
-			RETURNING s.id`, auth.HashRefreshToken(rawToken)).Scan(&sessionID)
+			RETURNING s.id, s.user_id`, auth.HashRefreshToken(rawToken)).Scan(&sessionID, &userID)
 		if errors.Is(err, pgx.ErrNoRows) {
 			return nil
 		}
 		if err != nil {
 			return err
 		}
-		_, err = tx.Exec(ctx, `DELETE FROM refresh_tokens WHERE session_id = $1`, sessionID)
-		return err
+		if _, err := tx.Exec(ctx, `DELETE FROM refresh_tokens WHERE session_id = $1`, sessionID); err != nil {
+			return err
+		}
+		return revokeUserDevices(ctx, tx, userID, sessionID, true)
 	})
 	if err == nil && sessionID != uuid.Nil {
 		s.markRevoked(ctx, sessionID)
