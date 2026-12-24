@@ -388,6 +388,11 @@ func TestDeliveryRunsAndExecution(t *testing.T) {
 		if stockOnHandOf(t, tenantID, w.b1, w.biscuit) == cofStart {
 			t.Fatalf("expected re-assigned COD dispatch to re-deduct stock")
 		}
+		// While the stop is active the dispatch can't be closed around it.
+		var dNow dispatchDTO
+		a.do(t, "GET", "/dispatches/"+disp.ID, nil, tok).must(t, 200).into(t, &dNow)
+		a.do(t, "POST", "/dispatches/"+disp.ID+"/deliver", map[string]any{"version": dNow.Version}, tok).
+			code(t, 409, "DISPATCH_ON_DELIVERY_RUN")
 		a.do(t, "POST", "/delivery-stops/"+runB.Stops[0].ID+"/delivered", map[string]any{
 			"version": runB.Stops[0].Version,
 		}, tok.with("deliv-"+runB.Stops[0].ID)).must(t, 200)

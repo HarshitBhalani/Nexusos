@@ -1146,6 +1146,11 @@ func (s *Service) FailStop(ctx context.Context, stopID uuid.UUID, in StopFailInp
 		if err != nil {
 			return err
 		}
+		// Only a dispatch still on the road can fail; a dispatch already
+		// delivered (e.g. via POST /dispatches/{id}/deliver) must not be undone.
+		if d.SupplyStatus != "in_transit" {
+			return apperr.Conflict("INVALID_TRANSITION", fmt.Sprintf("Dispatch %s is %s.", d.Number, d.SupplyStatus))
+		}
 		priorDamaged, err := priorFailedDamagedByVariant(ctx, tx, d.ID)
 		if err != nil {
 			return err

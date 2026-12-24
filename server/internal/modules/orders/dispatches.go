@@ -470,6 +470,14 @@ func (s *Service) CreateDispatch(ctx context.Context, in DispatchInput) (Dispatc
 			}
 		}
 
+		itemIDs := make([]uuid.UUID, 0, len(lines))
+		for _, l := range lines {
+			itemIDs = append(itemIDs, l.orderItemID)
+		}
+		if err := ensureNoPendingDraftInvoice(ctx, tx, itemIDs); err != nil {
+			return err
+		}
+
 		number, err := numbering.Next(ctx, tx, rowops.Tenancy(ctx).TenantID, entityID, numbering.Dispatch, today)
 		if err != nil {
 			return err
@@ -617,6 +625,17 @@ func (s *Service) DeliverDispatch(ctx context.Context, dispatchID uuid.UUID, in 
 		if d.SupplyStatus != "in_transit" {
 			return apperr.Conflict("INVALID_TRANSITION", fmt.Sprintf("This dispatch is %s, so it can't be marked delivered.", d.SupplyStatus))
 		}
+		// A dispatch on an active delivery run is closed through its stop, so
+		// the stop's returns, COD and failure handling cannot be bypassed.
+		var activeStop bool
+		if err := tx.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM delivery_stops
+				WHERE dispatch_id = $1 AND status IN ('pending', 'out'))`, d.ID).Scan(&activeStop); err != nil {
+			return err
+		}
+		if activeStop {
+			return apperr.Conflict("DISPATCH_ON_DELIVERY_RUN",
+				fmt.Sprintf("Dispatch %s is on an active delivery run. Close it from the delivery stop.", d.Number))
+		}
 
 		orderIDs := []uuid.UUID{}
 		for _, dl := range d.Lines {
@@ -729,6 +748,14 @@ func (s *Service) HandoverOrder(ctx context.Context, orderID uuid.UUID, in Hando
 			return apperr.Conflict("ORDER_LOCKED", "This order has already been supplied.")
 		}
 
+		handoverItems := make([]uuid.UUID, 0, len(before.Lines))
+		for _, l := range before.Lines {
+			handoverItems = append(handoverItems, l.ID)
+		}
+		if err := ensureNoPendingDraftInvoice(ctx, tx, handoverItems); err != nil {
+			return err
+		}
+
 		consume := make([]inventory.ConsumeLine, len(before.Lines))
 		moves := make([]inventory.Movement, len(before.Lines))
 		var invLines []billing.OrderInvoiceLine
@@ -754,6 +781,10 @@ func (s *Service) HandoverOrder(ctx context.Context, orderID uuid.UUID, in Hando
 		if before.Customer != nil {
 			id := before.Customer.ID
 			custID = &id
+		}
+		if len(invLines) == 0 && len(in.Payments) > 0 {
+			return apperr.Conflict("ORDER_ALREADY_INVOICED",
+				"This order is already fully invoiced. Record the payment against its invoice.")
 		}
 		if len(invLines) > 0 {
 			notes := before.Notes
@@ -1038,4 +1069,27 @@ func (s *Service) Dispatch(ctx context.Context, id uuid.UUID) (Dispatch, error) 
 		return err
 	})
 	return d, err
+}
+
+// ensureNoPendingDraftInvoice blocks supply while an order line is covered by
+// a draft invoice (R9/R10): drafts reserve invoiced_qty without being a legal
+// invoice, so goods leaving now would go out with no finalised invoice.
+func ensureNoPendingDraftInvoice(ctx context.Context, tx pgx.Tx, orderItemIDs []uuid.UUID) error {
+	if len(orderItemIDs) == 0 {
+		return nil
+	}
+	var draftID *uuid.UUID
+	err := tx.QueryRow(ctx, `SELECT inv.id FROM invoice_items ii
+		JOIN invoices inv ON inv.id = ii.invoice_id
+		WHERE ii.order_item_id = ANY($1) AND inv.status = 'draft'
+		ORDER BY inv.created_at LIMIT 1`, orderItemIDs).Scan(&draftID)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	return apperr.Conflict("DRAFT_INVOICE_PENDING",
+		"A draft invoice covers these order lines. Finalise or discard it before the goods leave.").
+		WithDetails(map[string]any{"invoice_id": draftID})
 }
