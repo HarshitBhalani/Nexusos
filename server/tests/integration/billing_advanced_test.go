@@ -132,6 +132,12 @@ func TestDraftInvoicesAndCancellationWorkflow(t *testing.T) {
 			t.Fatalf("expected 0 outstanding for draft invoice, got %s", bal)
 		}
 
+		// R9/R10: goods can't leave on a draft. Dispatching the drafted line is blocked.
+		a.do(t, "POST", "/dispatches", map[string]any{
+			"branch_id": w.b1,
+			"lines":     []any{map[string]any{"order_id": ord.ID, "order_item_id": itemID, "qty": "6"}},
+		}, tok.with("disp-draft-"+ord.ID)).code(t, 409, "DRAFT_INVOICE_PENDING")
+
 		// Attempting another draft for 5 units exceeds remaining 4 (6 + 5 > 10).
 		a.do(t, "POST", "/invoices", map[string]any{
 			"branch_id": w.b1,
@@ -204,45 +210,83 @@ func TestDraftInvoicesAndCancellationWorkflow(t *testing.T) {
 		}
 	})
 
-	t.Run("supplied dispatch invoice requires supply review before approval (R3) & blocks paid invoices", func(t *testing.T) {
-		ord := confirmDCOrder("4")
-		var disp dispatchDTO
-		a.do(t, "POST", "/dispatches", map[string]any{
-			"branch_id": w.b1,
-			"lines":     []any{map[string]any{"order_id": ord.ID, "order_item_id": ord.Lines[0].ID, "qty": "4"}},
-		}, tok.with("disp-cxl-"+ord.ID)).must(t, 201).into(t, &disp)
-		a.do(t, "POST", "/dispatches/"+disp.ID+"/deliver", map[string]any{"version": disp.Version}, tok).must(t, 200)
-
-		var inv invoiceDetailDTO
-		a.do(t, "GET", "/invoices/"+*disp.InvoiceID, nil, tok).must(t, 200).into(t, &inv)
-
-		// Cancel supplied invoice enters review_required.
-		var c2 cancellationDTO
-		a.do(t, "POST", "/invoices/"+inv.ID+"/cancel", map[string]any{
-			"version": inv.Version, "reason": "Full return agreed",
-		}, tok).must(t, 201).into(t, &c2)
-		if c2.Status != "review_required" {
-			t.Fatalf("expected review_required when goods supplied, got %s", c2.Status)
+	t.Run("R3: supplied invoices are blocked, in-transit invoices need a typed supply review", func(t *testing.T) {
+		dispatchAll := func(ord orderDTO, key string) dispatchDTO {
+			var d dispatchDTO
+			a.do(t, "POST", "/dispatches", map[string]any{
+				"branch_id": w.b1,
+				"lines":     []any{map[string]any{"order_id": ord.ID, "order_item_id": ord.Lines[0].ID, "qty": ord.Lines[0].Qty}},
+			}, tok.with(key)).must(t, 201).into(t, &d)
+			return d
+		}
+		invoiceOf := func(d dispatchDTO) invoiceDetailDTO {
+			var inv invoiceDetailDTO
+			a.do(t, "GET", "/invoices/"+*d.InvoiceID, nil, tok).must(t, 200).into(t, &inv)
+			return inv
 		}
 
-		// Cannot approve before review clears.
+		// Delivered goods: cancellation is blocked, the credit-note path applies.
+		ord := confirmDCOrder("4")
+		disp := dispatchAll(ord, "disp-cxl-"+ord.ID)
+		a.do(t, "POST", "/dispatches/"+disp.ID+"/deliver", map[string]any{"version": disp.Version}, tok).must(t, 200)
+		inv := invoiceOf(disp)
+		a.do(t, "POST", "/invoices/"+inv.ID+"/cancel", map[string]any{
+			"version": inv.Version, "reason": "Full return agreed",
+		}, tok).code(t, 409, "CANCELLATION_BLOCKED_SUPPLIED")
+
+		// In transit: request goes to review; approval waits for the review.
+		ordT := confirmDCOrder("3")
+		dispT := dispatchAll(ordT, "disp-cxl-t-"+ordT.ID)
+		invT := invoiceOf(dispT)
+		var c2 cancellationDTO
+		a.do(t, "POST", "/invoices/"+invT.ID+"/cancel", map[string]any{
+			"version": invT.Version, "reason": "Truck turned back",
+		}, tok).must(t, 201).into(t, &c2)
+		if c2.Status != "review_required" {
+			t.Fatalf("expected review_required while in transit, got %s", c2.Status)
+		}
 		a.do(t, "POST", "/invoice-cancellations/"+c2.ID+"/approve", map[string]any{
 			"version": c2.Version,
 		}, tok).code(t, 409, "REVIEW_REQUIRED")
 
-		// Review supply facts -> moves to requested -> approve completes reversal.
+		// Review needs a typed supply outcome.
 		a.do(t, "POST", "/invoice-cancellations/"+c2.ID+"/review", map[string]any{
-			"version": c2.Version, "decision_note": "Goods verified returned at gate",
-			"supply_facts_confirmed": map[string]any{"goods_recovered": true},
+			"version": c2.Version, "supply_facts_confirmed": map[string]any{"goods_recovered": true},
+		}, tok).code(t, 422, "VALIDATION_FAILED")
+
+		// Reviewer confirms nothing was supplied -> requested -> approve completes the reversal.
+		a.do(t, "POST", "/invoice-cancellations/"+c2.ID+"/review", map[string]any{
+			"version": c2.Version, "decision_note": "Goods verified back at gate",
+			"supply_facts_confirmed": map[string]any{"supply_status": "not_supplied", "goods_recovered": true},
 		}, tok).must(t, 200).into(t, &c2)
 		if c2.Status != "requested" {
-			t.Fatalf("expected requested after review, got %s", c2.Status)
+			t.Fatalf("expected requested after not_supplied review, got %s", c2.Status)
 		}
 		a.do(t, "POST", "/invoice-cancellations/"+c2.ID+"/approve", map[string]any{
 			"version": c2.Version,
 		}, tok).must(t, 200).into(t, &c2)
 		if c2.Status != "completed" {
 			t.Fatalf("expected completed after approve, got %s", c2.Status)
+		}
+
+		// Reviewer confirms the goods were supplied -> request closes as rejected.
+		ordS := confirmDCOrder("2")
+		dispS := dispatchAll(ordS, "disp-cxl-s-"+ordS.ID)
+		invS := invoiceOf(dispS)
+		var c4 cancellationDTO
+		a.do(t, "POST", "/invoices/"+invS.ID+"/cancel", map[string]any{
+			"version": invS.Version, "reason": "Customer disputes",
+		}, tok).must(t, 201).into(t, &c4)
+		a.do(t, "POST", "/invoice-cancellations/"+c4.ID+"/review", map[string]any{
+			"version": c4.Version, "supply_facts_confirmed": map[string]any{"supply_status": "supplied"},
+		}, tok).must(t, 200).into(t, &c4)
+		if c4.Status != "rejected" {
+			t.Fatalf("expected rejected after supplied review, got %s", c4.Status)
+		}
+		var invAfter invoiceDetailDTO
+		a.do(t, "GET", "/invoices/"+invS.ID, nil, tok).must(t, 200).into(t, &invAfter)
+		if invAfter.Status != "finalised" {
+			t.Fatalf("expected invoice to stay finalised, got %s", invAfter.Status)
 		}
 
 		// Paid invoice cannot be cancelled (409 INVOICE_HAS_SETTLEMENTS) & reject flow keeps invoice finalised.

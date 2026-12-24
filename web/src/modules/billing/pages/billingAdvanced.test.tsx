@@ -270,10 +270,18 @@ describe('advanced billing & receivables UI', () => {
 
     await user.click(screen.getByRole('button', { name: /Review/i }));
     const reviewDlg = await screen.findByRole('dialog');
+    // A supply outcome must be chosen before the review can be confirmed.
+    expect(within(reviewDlg).getByRole('button', { name: /Confirm review/i })).toBeDisabled();
+    await user.click(within(reviewDlg).getByLabelText(/Not supplied/i));
     await user.click(within(reviewDlg).getByRole('button', { name: /Confirm review/i }));
 
     await waitFor(() => {
       expect(api?.callsTo('POST', '/api/v1/invoice-cancellations/cxl-2/review')).toHaveLength(1);
+    });
+    expect(api.callsTo('POST', '/api/v1/invoice-cancellations/cxl-2/review')[0]?.body).toEqual({
+      version: 1,
+      decision_note: '',
+      supply_facts_confirmed: { supply_status: 'not_supplied', goods_recovered: true },
     });
     expect(await screen.findByRole('button', { name: /Approve/i })).toBeInTheDocument();
 

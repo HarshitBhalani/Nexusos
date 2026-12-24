@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"slices"
 	"strings"
+	"time"
 
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
@@ -244,11 +245,12 @@ func (s *Service) CancelPayment(ctx context.Context, id uuid.UUID, in CancelPaym
 			number               *string
 			amountStr            string
 			version              int
+			receivedOn           time.Time
 		)
 		var bID uuid.UUID
-		err := tx.QueryRow(ctx, `SELECT branch_id, customer_id, source, status, number, amount::text, version
+		err := tx.QueryRow(ctx, `SELECT branch_id, customer_id, source, status, number, amount::text, version, received_on
 			FROM payments WHERE id = $1 FOR UPDATE`, id).
-			Scan(&bID, &customerID, &source, &status, &number, &amountStr, &version)
+			Scan(&bID, &customerID, &source, &status, &number, &amountStr, &version, &receivedOn)
 		branchID = &bID
 		if errors.Is(err, pgx.ErrNoRows) {
 			return errPaymentNotFound()
@@ -269,6 +271,11 @@ func (s *Service) CancelPayment(ctx context.Context, id uuid.UUID, in CancelPaym
 			return apperr.Conflict("INVALID_STATE", "This payment is already cancelled.")
 		case status == "reconciled":
 			return apperr.Conflict("PAYMENT_RECONCILED", "Reconciled payments cannot be cancelled.")
+		}
+
+		// A18: a payment received in a locked period or closed FY stays as recorded.
+		if err := rowops.CheckOpenPeriod(ctx, tx, receivedOn); err != nil {
+			return err
 		}
 
 		var hasRefunds bool

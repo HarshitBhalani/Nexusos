@@ -8444,7 +8444,14 @@ components:
       properties:
         version: { type: integer }
         decision_note: { type: string, maxLength: 500 }
-        supply_facts_confirmed: { type: object, additionalProperties: true }
+        supply_facts_confirmed:
+          type: object
+          description: R3 supply outcome. supplied closes the request as rejected (use a credit note); not_supplied moves it to requested.
+          required: [supply_status]
+          properties:
+            supply_status: { type: string, enum: [not_supplied, supplied] }
+            goods_recovered: { type: boolean }
+            notes: { type: string }
     DecisionCancellationInput:
       type: object
       required: [version]

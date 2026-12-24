@@ -175,6 +175,17 @@ func TestFinancePeriodsAndLocks(t *testing.T) {
 			t.Fatalf("expected finalised after reopen, got %s", draftInv.Status)
 		}
 
+		// A18: once its period is locked again, the invoice can't be cancelled either.
+		a.do(t, "POST", "/periods/"+curPeriod.ID+"/lock", map[string]any{
+			"version": curPeriod.Version, "reason": "Re-lock for filing",
+		}, mgr).must(t, 200).into(t, &curPeriod)
+		a.do(t, "POST", "/invoices/"+draftInv.ID+"/cancel", map[string]any{
+			"version": draftInv.Version, "reason": "Wrong customer",
+		}, tok).code(t, 409, "PERIOD_LOCKED")
+		a.do(t, "POST", "/periods/"+curPeriod.ID+"/reopen", map[string]any{
+			"version": curPeriod.Version, "reason": "Filing corrected",
+		}, acct).must(t, 200).into(t, &curPeriod)
+
 		// Tenant isolation: another tenant sees 404.
 		other := a.signUp(t, uniqueEmail("fin-iso"), "Other Finance")
 		a.do(t, "GET", "/financial-years/"+curFY.ID, nil, call{token: other.AccessToken}).must(t, 404)

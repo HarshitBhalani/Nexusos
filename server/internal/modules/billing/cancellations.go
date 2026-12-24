@@ -242,12 +242,18 @@ func (s *Service) RequestCancellation(ctx context.Context, invoiceID uuid.UUID, 
 				"This invoice already has payments or credit notes. Unallocate settlements or issue a credit note instead.")
 		}
 
-		needsReview, err := invoiceNeedsSupplyReview(ctx, tx, inv)
+		if err := checkInvoicePeriodOpen(ctx, tx, inv); err != nil {
+			return err
+		}
+		supply, err := invoiceSupplyState(ctx, tx, inv)
 		if err != nil {
 			return err
 		}
 		initStatus := "requested"
-		if needsReview {
+		switch supply {
+		case supplyStateSupplied:
+			return errCancelBlockedSupplied()
+		case supplyStateDoubtful:
 			initStatus = "review_required"
 		}
 
@@ -279,9 +285,11 @@ func (s *Service) ReviewCancellation(ctx context.Context, id uuid.UUID, in Revie
 	if len([]rune(strings.TrimSpace(in.DecisionNote))) > 500 {
 		f.Add("decision_note", "Use at most 500 characters.")
 	}
-	var facts any
+	var facts SupplyFacts
 	if len(in.SupplyFactsConfirmed) == 0 || json.Unmarshal(in.SupplyFactsConfirmed, &facts) != nil {
-		f.Add("supply_facts_confirmed", "Confirm supply facts JSON before clearing review.")
+		f.Add("supply_facts_confirmed", "Confirm the supply facts before clearing review.")
+	} else if facts.SupplyStatus != "not_supplied" && facts.SupplyStatus != "supplied" {
+		f.Add("supply_facts_confirmed.supply_status", "Confirm whether the goods were supplied: not_supplied or supplied.")
 	}
 	if err := f.Err(); err != nil {
 		return InvoiceCancellation{}, err
@@ -302,11 +310,20 @@ func (s *Service) ReviewCancellation(ctx context.Context, id uuid.UUID, in Revie
 		if c.Status != "review_required" {
 			return apperr.Conflict("INVALID_TRANSITION", fmt.Sprintf("This cancellation is %s and does not need supply review.", c.Status))
 		}
+		// R3: once the facts are confirmed the matching path applies. Supplied
+		// goods can only be corrected with a credit note, so the request closes.
+		next, note := "requested", strings.TrimSpace(in.DecisionNote)
+		if facts.SupplyStatus == "supplied" {
+			next = "rejected"
+			if note == "" {
+				note = "Goods were supplied. Issue a credit note instead."
+			}
+		}
 		t := rowops.Tenancy(ctx)
-		if _, err := tx.Exec(ctx, `UPDATE invoice_cancellations SET status = 'requested',
+		if _, err := tx.Exec(ctx, `UPDATE invoice_cancellations SET status = $5,
 				supply_facts_confirmed = $2, decision_note = $3,
 				reviewed_by = $4, reviewed_at = now(), version = version + 1 WHERE id = $1`,
-			id, in.SupplyFactsConfirmed, strings.TrimSpace(in.DecisionNote), t.UserID); err != nil {
+			id, in.SupplyFactsConfirmed, note, t.UserID, next); err != nil {
 			return err
 		}
 		if out, err = loadCancellation(ctx, tx, id, false); err != nil {
@@ -314,7 +331,7 @@ func (s *Service) ReviewCancellation(ctx context.Context, id uuid.UUID, in Revie
 		}
 		return rowops.Record(ctx, tx, "invoice.cancellation_reviewed", "invoice_cancellation", id,
 			map[string]any{"status": "review_required"},
-			map[string]any{"status": "requested", "decision_note": out.DecisionNote})
+			map[string]any{"status": next, "decision_note": out.DecisionNote, "supply_status": facts.SupplyStatus})
 	})
 	return out, err
 }
@@ -355,6 +372,20 @@ func (s *Service) ApproveCancellation(ctx context.Context, id uuid.UUID, in Deci
 		}
 		if decimal.RequireFromString(inv.AmountPaid).IsPositive() || decimal.RequireFromString(inv.AmountCredited).IsPositive() {
 			return apperr.Conflict("INVOICE_HAS_SETTLEMENTS", "This invoice now has payments or credit notes.")
+		}
+		if err := checkInvoicePeriodOpen(ctx, tx, inv); err != nil {
+			return err
+		}
+		// Supply may have moved since the request or review: re-run R3.
+		supply, err := invoiceSupplyState(ctx, tx, inv)
+		if err != nil {
+			return err
+		}
+		if supply == supplyStateSupplied {
+			return errCancelBlockedSupplied()
+		}
+		if supply == supplyStateDoubtful && c.ReviewedAt == nil {
+			return apperr.Conflict("REVIEW_REQUIRED", "Confirm supply facts on this cancellation before approving.")
 		}
 
 		bInfo, err := loadBranch(ctx, tx, inv.Branch.ID, "branch_id")
@@ -459,19 +490,69 @@ func (s *Service) RejectCancellation(ctx context.Context, id uuid.UUID, in Decis
 	return out, err
 }
 
-func invoiceNeedsSupplyReview(ctx context.Context, tx pgx.Tx, inv InvoiceDetail) (bool, error) {
-	if inv.Channel == "retail" {
-		return true, nil
+// SupplyFacts is what a reviewer confirms on a review_required cancellation.
+type SupplyFacts struct {
+	SupplyStatus   string `json:"supply_status"`
+	GoodsRecovered bool   `json:"goods_recovered"`
+	Notes          string `json:"notes,omitempty"`
+}
+
+type supplyState int
+
+const (
+	supplyStateNotSupplied supplyState = iota
+	supplyStateDoubtful
+	supplyStateSupplied
+)
+
+func errCancelBlockedSupplied() error {
+	return apperr.Conflict("CANCELLATION_BLOCKED_SUPPLIED",
+		"The goods on this invoice were supplied, so it can't be cancelled. Issue a credit note instead.")
+}
+
+// checkInvoicePeriodOpen applies A18 to the invoice's own date: a cancellation
+// rewrites that document, so its period must still be open.
+func checkInvoicePeriodOpen(ctx context.Context, tx pgx.Tx, inv InvoiceDetail) error {
+	d, err := time.Parse(dateLayout, inv.InvoiceDate)
+	if err != nil {
+		return fmt.Errorf("invoice date %q: %w", inv.InvoiceDate, err)
 	}
-	var hasSupplyOrDispatch bool
-	err := tx.QueryRow(ctx, `SELECT
-		EXISTS (
-			SELECT 1 FROM invoice_orders io
+	return rowops.CheckOpenPeriod(ctx, tx, d)
+}
+
+// invoiceSupplyState classifies an invoice by R3. Retail sales are supplied at
+// checkout. A dispatch invoice is judged by its own dispatch; any other order
+// invoice by the supply status of the orders it covers.
+func invoiceSupplyState(ctx context.Context, tx pgx.Tx, inv InvoiceDetail) (supplyState, error) {
+	if inv.Channel == "retail" {
+		return supplyStateSupplied, nil
+	}
+	rows, err := tx.Query(ctx, `SELECT d.supply_status FROM invoice_items ii
+			JOIN dispatch_lines dl ON dl.id = ii.dispatch_line_id
+			JOIN dispatches d ON d.id = dl.dispatch_id
+			WHERE ii.invoice_id = $1
+		UNION
+		SELECT o.supply_status FROM invoice_orders io
 			JOIN orders o ON o.id = io.order_id
-			WHERE io.invoice_id = $1 AND io.active AND o.supply_status <> 'not_supplied'
-		) OR EXISTS (
-			SELECT 1 FROM invoice_items ii
-			WHERE ii.invoice_id = $1 AND ii.dispatch_line_id IS NOT NULL
-		)`, inv.ID).Scan(&hasSupplyOrDispatch)
-	return hasSupplyOrDispatch, err
+			WHERE io.invoice_id = $1 AND io.active
+			  AND NOT EXISTS (SELECT 1 FROM invoice_items ii
+				WHERE ii.invoice_id = $1 AND ii.dispatch_line_id IS NOT NULL)`, inv.ID)
+	if err != nil {
+		return 0, err
+	}
+	statuses, err := pgx.CollectRows(rows, pgx.RowTo[string])
+	if err != nil {
+		return 0, err
+	}
+	state := supplyStateNotSupplied
+	for _, st := range statuses {
+		switch st {
+		case "not_supplied":
+		case "supplied":
+			return supplyStateSupplied, nil
+		default: // in_transit, partially_supplied, delivery_failed, uncertain
+			state = supplyStateDoubtful
+		}
+	}
+	return state, nil
 }

@@ -11,6 +11,7 @@ import {
   Form,
   Input,
   Modal,
+  Radio,
   Typography,
 } from 'antd';
 import { useState } from 'react';
@@ -48,7 +49,7 @@ function CancellationModal({ action, onClose }: { action: ActiveModal; onClose: 
   const { message } = App.useApp();
   const [form] = Form.useForm<{ note?: string }>();
   const [goodsRecovered, setGoodsRecovered] = useState(true);
-  const [supplyVerified, setSupplyVerified] = useState(true);
+  const [supplyStatus, setSupplyStatus] = useState<'not_supplied' | 'supplied' | undefined>();
 
   const mut = useMutation({
     mutationFn: (values: { note?: string }) => {
@@ -57,8 +58,8 @@ function CancellationModal({ action, onClose }: { action: ActiveModal; onClose: 
           version: row.version,
           decision_note: values.note?.trim() ?? '',
           supply_facts_confirmed: {
-            goods_recovered: goodsRecovered,
-            supply_verified: supplyVerified,
+            supply_status: supplyStatus ?? 'not_supplied',
+            goods_recovered: supplyStatus === 'not_supplied' && goodsRecovered,
           },
         });
       }
@@ -76,7 +77,10 @@ function CancellationModal({ action, onClose }: { action: ActiveModal; onClose: 
     onSuccess: async () => {
       await queryClient.invalidateQueries({ queryKey: billingKeys.all });
       const labels = {
-        review: 'Supply review recorded; cancellation is ready to approve.',
+        review:
+          supplyStatus === 'supplied'
+            ? 'Goods were supplied, so the request was closed. Issue a credit note instead.'
+            : 'Supply review recorded; cancellation is ready to approve.',
         approve: 'Invoice cancelled and receivables reversed.',
         reject: 'Cancellation request rejected; invoice remains issued.',
       };
@@ -104,7 +108,11 @@ function CancellationModal({ action, onClose }: { action: ActiveModal; onClose: 
             ? 'Approve & cancel invoice'
             : 'Reject request'
       }
-      okButtonProps={{ danger: kind !== 'review', loading: mut.isPending }}
+      okButtonProps={{
+        danger: kind !== 'review',
+        loading: mut.isPending,
+        disabled: kind === 'review' && supplyStatus === undefined,
+      }}
       onOk={() => {
         form.submit();
       }}
@@ -122,7 +130,7 @@ function CancellationModal({ action, onClose }: { action: ActiveModal; onClose: 
             type="warning"
             showIcon
             style={{ marginBottom: 12 }}
-            title="Goods or counter supply were recorded on this invoice. Confirm physical recovery before financial approval."
+            title="Goods on this invoice may have left. Confirm what actually happened: supplied goods can only be corrected with a credit note."
           />
         )}
         {kind === 'approve' && (
@@ -135,22 +143,28 @@ function CancellationModal({ action, onClose }: { action: ActiveModal; onClose: 
         )}
         {kind === 'review' && (
           <Flex vertical gap={8} style={{ marginBottom: 12 }}>
-            <Checkbox
-              checked={goodsRecovered}
+            <Radio.Group
+              aria-label="Confirmed supply status"
+              value={supplyStatus}
               onChange={(e) => {
-                setGoodsRecovered(e.target.checked);
+                setSupplyStatus(e.target.value as 'not_supplied' | 'supplied');
               }}
             >
-              Goods returned / not delivered to customer
-            </Checkbox>
-            <Checkbox
-              checked={supplyVerified}
-              onChange={(e) => {
-                setSupplyVerified(e.target.checked);
-              }}
-            >
-              Dispatch / counter handover facts verified
-            </Checkbox>
+              <Flex vertical gap={4}>
+                <Radio value="not_supplied">Not supplied: the customer never received the goods</Radio>
+                <Radio value="supplied">Supplied: the customer received the goods</Radio>
+              </Flex>
+            </Radio.Group>
+            {supplyStatus === 'not_supplied' && (
+              <Checkbox
+                checked={goodsRecovered}
+                onChange={(e) => {
+                  setGoodsRecovered(e.target.checked);
+                }}
+              >
+                Goods are back with us
+              </Checkbox>
+            )}
           </Flex>
         )}
         <Form.Item

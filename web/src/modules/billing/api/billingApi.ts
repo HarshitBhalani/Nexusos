@@ -466,7 +466,11 @@ export interface CancelInvoiceRequestInput {
 export interface ReviewCancellationInput {
   version: number;
   decision_note?: string | undefined;
-  supply_facts_confirmed: Record<string, boolean | string>;
+  supply_facts_confirmed: {
+    supply_status: 'not_supplied' | 'supplied';
+    goods_recovered: boolean;
+    notes?: string;
+  };
 }
 
 export interface DecisionCancellationInput {
