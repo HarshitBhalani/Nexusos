@@ -10,6 +10,9 @@ import (
 
 	"github.com/google/uuid"
 	"github.com/shopspring/decimal"
+
+	"github.com/nexusos/nexusos/server/internal/modules/notifications"
+	"github.com/nexusos/nexusos/server/internal/platform/events"
 )
 
 type orderTypeDTO struct {
@@ -473,6 +476,29 @@ func TestOrderReservationExpiry(t *testing.T) {
 	if audits != 1 {
 		t.Fatalf("audit rows %d", audits)
 	}
+
+	// R1: the order's creator is notified, once per order, through the outbox.
+	var outboxRows int
+	if err := owner.QueryRow(testCtx(t), `SELECT count(*) FROM outbox_events WHERE tenant_id = $1
+		AND event_type = 'orders.reservation_expired' AND aggregate_id = $2`, tenantID, lapsing.ID).Scan(&outboxRows); err != nil {
+		t.Fatal(err)
+	}
+	if outboxRows != 1 {
+		t.Fatalf("expiry outbox events %d, want 1", outboxRows)
+	}
+	notif := notifications.NewService(a.appDB, pool(t, env.ownerURL, 2), events.NewRedisBus(a.rdb), a.log)
+	if _, err := notif.DispatchOutbox(testCtx(t), 50); err != nil {
+		t.Fatal(err)
+	}
+	var notes int
+	if err := owner.QueryRow(testCtx(t), `SELECT count(*) FROM notifications WHERE tenant_id = $1 AND user_id = $2
+		AND type = 'orders.reservation_expired' AND entity_id = $3`, tenantID, w.owner.User.ID, lapsing.ID).Scan(&notes); err != nil {
+		t.Fatal(err)
+	}
+	if notes != 1 {
+		t.Fatalf("order owner notifications %d, want 1", notes)
+	}
+
 	// Editing a lapsed order doesn't resurrect its reservation.
 	a.do(t, "PATCH", "/orders/"+lapsing.ID, map[string]any{"version": o.Version, "notes": "still coming"}, w.tok).must(t, 200)
 }

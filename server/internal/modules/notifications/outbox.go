@@ -412,6 +412,14 @@ func buildOutboxNotification(ctx context.Context, tx pgx.Tx, r outboxRow) (Dispa
 			}
 			out.Recipients = users
 		}
+	case "orders.reservation_expired":
+		// R1: written by expire_stock_reservations with the order's creator
+		// as the recipient.
+		num, _ := data["order_number"].(string)
+		out.Severity = "warning"
+		out.Title = fmt.Sprintf("Stock reservation expired for %s", fallback(num, "an order"))
+		out.Body = "The stock held for this order was released to the branch. The order is still open, so check stock before dispatch."
+		out.Link = "/orders/" + r.AggregateID.String()
 	default:
 		if title, ok := data["title"].(string); ok && strings.TrimSpace(title) != "" {
 			out.Title = title
