@@ -9,6 +9,8 @@ import { Trend, Rate } from 'k6/metrics';
  *   - POS checkout / quote: p95 < 1000ms
  *
  * Run against staging / docker-compose:
+ * The write path creates customers: run it against a disposable tenant.
+ *
  *   k6 run -e BASE_URL=http://localhost:8080 -e EMAIL=owner@acme.in -e PASSWORD=... deploy/load/k6-nfr.js
  */
 
@@ -88,10 +90,9 @@ export default function (data) {
     const branchId = branches[0].id;
     const productsRes = http.get(`${BASE_URL}/api/v1/products?page=1&page_size=5`, { headers });
     const products = productsRes.status === 200 ? productsRes.json().data : [];
+    // The product list carries each product's default variant (catalog.Product).
     const variantId =
-      Array.isArray(products) && products.length > 0 && Array.isArray(products[0].variants) && products[0].variants.length > 0
-        ? products[0].variants[0].id
-        : null;
+      Array.isArray(products) && products.length > 0 && products[0].default_variant ? products[0].default_variant.id : null;
     if (variantId) {
       const q = http.post(
         `${BASE_URL}/api/v1/pos/quote`,
@@ -104,6 +105,17 @@ export default function (data) {
       unexpectedFailures.add(!ok);
     }
   }
+
+  // 4. Write path (p95 < 600ms): a customer per iteration, so the load
+  //    includes inserts, audit rows and search indexing, not only reads.
+  const name = `Load Buyer ${__VU}-${__ITER}-${Date.now()}`;
+  const c = http.post(
+    `${BASE_URL}/api/v1/customers`,
+    JSON.stringify({ name, type: 'retail', phone: `9${String(Date.now()).slice(-9)}` }),
+    { headers },
+  );
+  writeLatency.add(c.timings.duration);
+  unexpectedFailures.add(!check(c, { 'POST /customers 201': (resp) => resp.status === 201 }));
 
   sleep(0.5);
 }

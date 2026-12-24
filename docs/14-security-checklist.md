@@ -6,24 +6,24 @@ _Status updated in Phase 11A/11B: engineering controls verified via code and `ha
 ## Tenancy & authorization
 - [x] Tenant ID resolved only from the authenticated membership, never from request input (`middleware.RequireTenant`)
 - [x] Every tenant-owned table has `tenant_id`, composite FKs and RLS (`FORCE`) enabled (verified by `TestDatabaseRLSAndPrivilegeAudit`)
-- [x] Every repo query filters `tenant_id`; CI lint passes
+- [x] Every repo query filters `tenant_id`. Enforced by RLS in the database, not by a lint: there is no static check that every query carries the filter
 - [x] App DB role (`nexus_app`) has no `BYPASSRLS`, no DDL, no UPDATE/DELETE on `audit_logs` (`TestAppRolePrivileges`, `TestDatabaseRLSAndPrivilegeAudit`)
 - [x] Wrong-tenant lookups return 404 (`TestHTTPRouteAndSecurityHardening`)
 - [x] Branch access re-checked for entities loaded by ID
 - [x] Every route has an explicit permission or explicit self-service guard (`chi.Walk` unauthenticated 401 gate verified by `TestHTTPRouteAndSecurityHardening`)
 - [x] No privilege escalation via role edit or invitation (`team_test.go`)
 - [x] Platform admin access to tenant data only via approved, expiring, audited grant (`TestPlatformSupportAccessGrantsAndEnforcement`)
-- [x] Isolation suite covers all endpoints, jobs, exports, files, search, SSE
+- [ ] Isolation suite covers all endpoints, jobs, exports, files, search, SSE. Partial: `TestTenantIsolation`, `TestInventoryBranchScopeAndIsolation`, `TestAuditLogsViewerAndIsolation`, the RLS audit and per-module wrong-tenant 404 checks; there is no generated test that walks every route as a second tenant
 
 ## Authentication & sessions
-- [x] argon2id hashing; breached-password check
+- [x] argon2id hashing; common-password check against a bundled list (`auth/common_passwords.txt`). No online breached-password (HIBP) lookup
 - [x] OTP hashed, single-use, attempt-limited, expiry enforced
 - [x] Access token in memory only; refresh in httpOnly/Secure/SameSite=Strict cookie
 - [x] Refresh rotation with reuse detection revokes the family
-- [x] Logout / password change revoke sessions and FCM tokens
+- [x] Logout / password change / reset revoke sessions and FCM tokens (devices are tied to the registering session; `TestPushDevicesFollowSessions`)
 - [x] Rate limits on login, register, OTP, forgot, invitations
 - [x] No user enumeration in register/login/forgot responses
-- [x] JWT signing key rotation supported (`kid`)
+- [x] JWT signing key rotation supported (`kid`; the previous key stays valid for verification via `AUTH_JWT_PREVIOUS_SEED`/`AUTH_JWT_PREVIOUS_KEY_ID`, `TestTokenKeyRotation`)
 
 ## Input & output
 - [x] All input validated server-side (types, lengths, ranges, enums)
@@ -58,4 +58,4 @@ _Status updated in Phase 11A/11B: engineering controls verified via code and `ha
 - [x] Containers run as non-root, minimal base images, pinned versions (`server/Dockerfile`, `web/Dockerfile`)
 - [x] Dependency scanning (`govulncheck`) configured in `.github/workflows/ci.yml`
 - [x] Health endpoints expose no sensitive info (`/healthz`, `/readyz`, admin-only `/platform/health`)
-- [x] Monitoring alerts defined (`deploy/monitoring/alerts.yml`): error rate, latency, job failures, DB pool saturation, auth anomaly (refresh reuse spikes)
+- [x] Monitoring alerts defined (`deploy/monitoring/alerts.yml`): error rate, latency, job failures, DB pool saturation, auth anomaly (refresh reuse spikes). The series are served at `/metrics` on `METRICS_ADDR` by the API and worker (`internal/platform/metrics`, `TestRequestMetricsRecorded`); a Prometheus server and Alertmanager routing are deployment work, not in this repo
