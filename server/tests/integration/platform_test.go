@@ -196,7 +196,10 @@ func TestPlatformAdminDirectorySuspendOnboardingAndHealth(t *testing.T) {
 	var health struct {
 		Status   string `json:"status"`
 		Database struct {
-			Status string `json:"status"`
+			Status  string `json:"status"`
+			Details struct {
+				TenantsTotal int64 `json:"tenants_total"`
+			} `json:"details"`
 		} `json:"database"`
 		Redis struct {
 			Status string `json:"status"`
@@ -205,6 +208,10 @@ func TestPlatformAdminDirectorySuspendOnboardingAndHealth(t *testing.T) {
 	a.do(t, "GET", "/platform/health", nil, adminTok).must(t, 200).into(t, &health)
 	if health.Status != "healthy" || health.Database.Status != "ok" || health.Redis.Status != "ok" {
 		t.Fatalf("unexpected platform health: %+v", health)
+	}
+	// Counters run in the admin's platform scope, so they see real tenants.
+	if health.Database.Details.TenantsTotal < 1 {
+		t.Fatalf("tenants_total %d, want >= 1", health.Database.Details.TenantsTotal)
 	}
 }
 
