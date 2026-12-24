@@ -834,17 +834,21 @@ func (s *Service) SetSupplyStatus(ctx context.Context, orderID uuid.UUID, in Sup
 	if in.Version == nil {
 		f.Add("version", "Send the version you saw.")
 	}
-	if in.SupplyStatus != "uncertain" {
-		f.Add("supply_status", "Use uncertain.")
+	resolve := in.SupplyStatus == "resolved"
+	if in.SupplyStatus != "uncertain" && !resolve {
+		f.Add("supply_status", "Use uncertain, or resolved to clear it.")
 	}
 	reason := strings.TrimSpace(in.Reason)
 	if reason == "" {
-		f.Add("reason", "Say why supply status is uncertain.")
+		f.Add("reason", "Say what you found out about the supply.")
 	} else if len([]rune(reason)) > 500 {
 		f.Add("reason", "Use at most 500 characters.")
 	}
 	if err := f.Err(); err != nil {
 		return Order{}, err
+	}
+	if resolve {
+		return s.resolveSupplyStatus(ctx, orderID, *in.Version, reason)
 	}
 	var out Order
 	err := s.tx.WithTenantTx(ctx, func(tx pgx.Tx) error {
@@ -868,6 +872,48 @@ func (s *Service) SetSupplyStatus(ctx context.Context, orderID uuid.UUID, in Sup
 		return rowops.Record(ctx, tx, "order.supply_status_uncertain", "order", orderID,
 			map[string]any{"supply_status": before.SupplyStatus},
 			map[string]any{"supply_status": "uncertain", "reason": reason})
+	})
+	return out, err
+}
+
+// resolveSupplyStatus clears an uncertain supply status once a reviewer has
+// established the facts (R3): the flag on the order and on its dispatches is
+// dropped and the order's supply status is derived from the dispatches again.
+func (s *Service) resolveSupplyStatus(ctx context.Context, orderID uuid.UUID, version int, reason string) (Order, error) {
+	var out Order
+	err := s.tx.WithTenantTx(ctx, func(tx pgx.Tx) error {
+		before, err := lockForChange(ctx, tx, orderID, permissions.InvoiceReview, &version)
+		if err != nil {
+			return err
+		}
+		if before.SupplyStatus != "uncertain" {
+			return apperr.Conflict("INVALID_TRANSITION",
+				fmt.Sprintf("Supply status is %s, so there is nothing to resolve.", before.SupplyStatus))
+		}
+		// Dispatches flagged uncertain go back to in transit; they are then
+		// closed through delivery or failure like any other dispatch.
+		if _, err := tx.Exec(ctx, `UPDATE dispatches d SET supply_status = 'in_transit', version = version + 1
+			WHERE d.supply_status = 'uncertain'
+			  AND EXISTS (SELECT 1 FROM dispatch_lines dl WHERE dl.dispatch_id = d.id AND dl.order_id = $1)`,
+			orderID); err != nil {
+			return err
+		}
+		if _, err := tx.Exec(ctx, `UPDATE orders SET supply_status = 'not_supplied' WHERE id = $1`, orderID); err != nil {
+			return err
+		}
+		if err := syncOrderDerivedStatuses(ctx, tx, orderID, "Supply status resolved: "+reason); err != nil {
+			return err
+		}
+		if _, err := tx.Exec(ctx, `UPDATE orders SET supply_status_changed_at = now(), version = version + 1
+			WHERE id = $1`, orderID); err != nil {
+			return err
+		}
+		if out, err = loadOrder(ctx, tx, orderID, false); err != nil {
+			return err
+		}
+		return rowops.Record(ctx, tx, "order.supply_status_resolved", "order", orderID,
+			map[string]any{"supply_status": "uncertain"},
+			map[string]any{"supply_status": out.SupplyStatus, "reason": reason})
 	})
 	return out, err
 }

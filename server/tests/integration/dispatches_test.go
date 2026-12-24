@@ -304,6 +304,20 @@ func TestOrderDispatchAndHandover(t *testing.T) {
 		if uo.SupplyStatus != "uncertain" {
 			t.Fatalf("supply status %s", uo.SupplyStatus)
 		}
+
+		// R3: a reviewer resolves it; supply status is derived from the dispatches again.
+		a.do(t, "POST", "/orders/"+earlyOrd.ID+"/supply-status", map[string]any{
+			"supply_status": "resolved", "reason": "Driver confirmed goods on truck", "version": uo.Version,
+		}, sales).code(t, 403, "FORBIDDEN")
+		a.do(t, "POST", "/orders/"+earlyOrd.ID+"/supply-status", map[string]any{
+			"supply_status": "resolved", "reason": "Driver confirmed goods on truck", "version": uo.Version,
+		}, tok).must(t, 200).into(t, &uo)
+		if uo.SupplyStatus == "uncertain" || uo.SupplyStatus == "" {
+			t.Fatalf("supply status after resolve %q", uo.SupplyStatus)
+		}
+		a.do(t, "POST", "/orders/"+earlyOrd.ID+"/supply-status", map[string]any{
+			"supply_status": "resolved", "reason": "Again", "version": uo.Version,
+		}, tok).code(t, 409, "INVALID_TRANSITION")
 	})
 
 	t.Run("concurrent partial dispatches never exceed ordered qty (R10)", func(t *testing.T) {

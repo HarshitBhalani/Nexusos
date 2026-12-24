@@ -235,6 +235,48 @@ describe('orders UI (Phase 6F)', () => {
     expect(await screen.findByText('ORD2627-00099', {}, FIND_OPTS)).toBeInTheDocument();
   });
 
+  it('lets a supply reviewer resolve an uncertain supply status (R3)', async () => {
+    const user = userEvent.setup();
+    let current = sampleOrder({
+      number: 'ORD2627-00042',
+      status: 'in_progress',
+      supply_status: 'uncertain',
+      version: 4,
+    });
+
+    api = mockAppApi({
+      session: authSession(),
+      permissions: permissions(['orders.order.view', 'billing.invoice.review']),
+      handle: (req) => {
+        if (req.method === 'GET' && req.path === '/api/v1/order-types') return page(ORDER_TYPES);
+        if (req.method === 'GET' && req.path === '/api/v1/orders/o-1') return ok(current);
+        if (req.method === 'POST' && req.path === '/api/v1/orders/o-1/supply-status') {
+          current = { ...current, supply_status: 'in_transit', version: 5 };
+          return ok(current);
+        }
+        return undefined;
+      },
+    });
+
+    renderApp('/t/acme/bulk/orders/o-1');
+
+    await user.click(
+      await screen.findByRole('button', { name: 'Resolve supply status' }, FIND_OPTS),
+    );
+    expect(screen.queryByRole('button', { name: 'Flag uncertain' })).not.toBeInTheDocument();
+    await user.type(await screen.findByLabelText('What was confirmed'), 'Driver confirmed on truck');
+    await user.click(screen.getByRole('button', { name: 'OK' }));
+
+    await waitFor(() => {
+      expect(api?.callsTo('POST', '/api/v1/orders/o-1/supply-status')).toHaveLength(1);
+    });
+    expect(api.callsTo('POST', '/api/v1/orders/o-1/supply-status')[0]?.body).toEqual({
+      supply_status: 'resolved',
+      reason: 'Driver confirmed on truck',
+      version: 4,
+    });
+  });
+
   it('lists and creates custom order types in settings', async () => {
     const user = userEvent.setup();
     const list = [...ORDER_TYPES];

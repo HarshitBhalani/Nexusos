@@ -65,10 +65,11 @@ export function OrderDetailPage() {
   const canTransfer = usePermission('orders.order.transfer');
   const canEarlyInvoice = usePermission('billing.invoice.create_early');
   const canSetUncertain = usePermission('orders.supply_status.set_uncertain');
+  const canResolveSupply = usePermission('billing.invoice.review');
   const canCreditOverride = usePermission('billing.credit.override');
 
   const [cancelOpen, setCancelOpen] = useState(false);
-  const [uncertainOpen, setUncertainOpen] = useState(false);
+  const [supplyMode, setSupplyMode] = useState<'uncertain' | 'resolved' | null>(null);
   const [transferOpen, setTransferOpen] = useState(false);
   const [earlyOpen, setEarlyOpen] = useState(false);
   const [earlyKey, setEarlyKey] = useState(() => crypto.randomUUID());
@@ -200,18 +201,22 @@ export function OrderDetailPage() {
       if (o === undefined) {
         throw new Error('Order missing');
       }
+      const mode = supplyMode ?? 'uncertain';
       const { reason } = await uncertainForm.validateFields();
       return ordersApi.setSupplyStatus(o.id, {
-        supply_status: 'uncertain',
+        supply_status: mode,
         reason: reason.trim(),
         version: o.version,
       });
     },
     onSuccess: async (o) => {
-      setUncertainOpen(false);
+      const resolved = supplyMode === 'resolved';
+      setSupplyMode(null);
       uncertainForm.resetFields();
       await refreshOrder(o);
-      void message.success('Supply status marked uncertain.');
+      void message.success(
+        resolved ? 'Supply status resolved from the dispatches.' : 'Supply status marked uncertain.',
+      );
     },
     onError: (err) => {
       void message.error(toApiError(err).message);
@@ -428,10 +433,19 @@ export function OrderDetailPage() {
             {canSetUncertain && open && order.supply_status !== 'uncertain' && (
               <Button
                 onClick={() => {
-                  setUncertainOpen(true);
+                  setSupplyMode('uncertain');
                 }}
               >
                 Flag uncertain
+              </Button>
+            )}
+            {canResolveSupply && order.supply_status === 'uncertain' && (
+              <Button
+                onClick={() => {
+                  setSupplyMode('resolved');
+                }}
+              >
+                Resolve supply status
               </Button>
             )}
             {canRequestTransfer && (
@@ -717,10 +731,10 @@ export function OrderDetailPage() {
       </Modal>
 
       <Modal
-        title="Flag supply as uncertain"
-        open={uncertainOpen}
+        title={supplyMode === 'resolved' ? 'Resolve supply status' : 'Flag supply as uncertain'}
+        open={supplyMode !== null}
         onCancel={() => {
-          setUncertainOpen(false);
+          setSupplyMode(null);
         }}
         onOk={() => {
           uncertainMutation.mutate();
@@ -729,9 +743,9 @@ export function OrderDetailPage() {
       >
         <Form form={uncertainForm} layout="vertical">
           <Form.Item
-            label="Reason"
+            label={supplyMode === 'resolved' ? 'What was confirmed' : 'Reason'}
             name="reason"
-            rules={[{ required: true, message: 'Explain why supply status is uncertain.' }]}
+            rules={[{ required: true, message: 'Say what you found out about the supply.' }]}
           >
             <Input.TextArea rows={3} maxLength={500} />
           </Form.Item>

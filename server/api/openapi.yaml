@@ -4106,8 +4106,8 @@ paths:
     post:
       tags: [orders]
       operationId: setOrderSupplyStatus
-      summary: Mark an order's supply status as uncertain (R3)
-      description: Requires `orders.supply_status.set_uncertain` in the order's branch, `version` and a mandatory `reason`. Audited.
+      summary: Mark an order's supply status uncertain, or resolve it (R3)
+      description: '`uncertain` requires `orders.supply_status.set_uncertain`; `resolved` requires `billing.invoice.review`, clears the flag on the order and its dispatches and re-derives supply status from the dispatches. Both need `version` and a mandatory `reason`, and are audited.'
       requestBody:
         required: true
         content:
@@ -8358,7 +8358,7 @@ components:
       type: object
       required: [supply_status, reason, version]
       properties:
-        supply_status: { type: string, enum: [uncertain] }
+        supply_status: { type: string, enum: [uncertain, resolved] }
         reason: { type: string, minLength: 1, maxLength: 500 }
         version: { type: integer }
     EarlyInvoiceInput:

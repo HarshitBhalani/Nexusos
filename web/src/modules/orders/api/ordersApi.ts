@@ -288,6 +288,6 @@ export const ordersApi = {
 
   setSupplyStatus: (
     id: string,
-    input: { supply_status: 'uncertain'; reason: string; version: number },
+    input: { supply_status: 'uncertain' | 'resolved'; reason: string; version: number },
   ): Promise<Order> => apiSend('POST', `/api/v1/orders/${id}/supply-status`, input, orderSchema),
 };
