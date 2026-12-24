@@ -362,7 +362,7 @@ const FINANCE: NavItem = {
       key: 'finance/financial-years',
       label: 'Financial years',
       path: 'finance/financial-years',
-      permission: 'finance.fy.view',
+      permission: 'finance.period.view',
     },
   ],
 };

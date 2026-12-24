@@ -61,7 +61,7 @@ export function OrderDetailPage() {
 
   const canManage = usePermission('orders.order.manage');
   const canCancel = usePermission('orders.order.cancel');
-  const canDispatch = usePermission('orders.order.dispatch');
+  const canDispatch = usePermission('orders.dispatch.manage');
   const canTransfer = usePermission('orders.order.transfer');
   const canEarlyInvoice = usePermission('billing.invoice.create_early');
   const canSetUncertain = usePermission('orders.supply_status.set_uncertain');

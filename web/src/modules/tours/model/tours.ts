@@ -205,7 +205,7 @@ export const TOURS: Readonly<Record<TourKey, TourDefinition>> = {
         title: 'Financial years and period locks',
         description:
           'Manage accounting periods and close financial years under Accounting → Financial years to protect finalised books.',
-        permission: 'finance.fy.view',
+        permission: 'finance.period.view',
       },
       {
         title: 'GST & receivables reports',

@@ -258,8 +258,8 @@ const financeRoutes: RouteObject[] = [
     handle: { breadcrumb: 'Accounting', workspace: true } satisfies RouteHandle,
     children: [
       { index: true, element: <Navigate to="financial-years" replace /> },
-      page('financial-years', FinancialYearsPage, 'Financial years', 'finance.fy.view', [
-        page(':fyId', FinancialYearDetailPage, 'Financial year', 'finance.fy.view'),
+      page('financial-years', FinancialYearsPage, 'Financial years', 'finance.period.view', [
+        page(':fyId', FinancialYearDetailPage, 'Financial year', 'finance.period.view'),
       ]),
     ],
   },
@@ -286,7 +286,7 @@ const orderRoutes: RouteObject[] = [
   ]),
   page('transfers', TransfersPage, 'Order transfers', 'orders.order.view'),
   page('dispatches', DispatchesPage, 'Dispatches', 'orders.order.view', [
-    page('new', DispatchCreatePage, 'New dispatch', 'orders.order.dispatch'),
+    page('new', DispatchCreatePage, 'New dispatch', 'orders.dispatch.manage'),
     page(':dispatchId', DispatchDetailPage, 'Dispatch', 'orders.order.view'),
   ]),
   page('drivers', DriversPage, 'Drivers', 'orders.driver.manage'),

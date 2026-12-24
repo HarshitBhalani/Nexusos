@@ -4,7 +4,7 @@ import { apiGet, apiGetPage, apiSend, type Page } from '@/services/api';
 /** Financial years, accounting periods and year-end closing (tag `finance`). */
 
 export const FINANCE_PERM = {
-  view: 'finance.fy.view',
+  view: 'finance.period.view',
   lock: 'finance.period.lock',
   reopen: 'finance.period.reopen',
   close: 'finance.fy.close',

@@ -132,7 +132,7 @@ export function DispatchesPage() {
         title="Dispatches"
         description="Goods leaving the warehouse (full, partial, or consolidated same-customer orders) and legal-point invoices."
         actions={
-          <Can permission="orders.order.dispatch">
+          <Can permission="orders.dispatch.manage">
             <Button
               type="primary"
               icon={<PlusOutlined />}
@@ -161,7 +161,7 @@ export function DispatchesPage() {
           filters={filters}
           empty={
             <Empty description="No dispatches yet.">
-              <Can permission="orders.order.dispatch">
+              <Can permission="orders.dispatch.manage">
                 <Button
                   type="primary"
                   onClick={() => {

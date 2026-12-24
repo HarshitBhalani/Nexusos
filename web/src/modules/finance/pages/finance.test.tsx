@@ -72,7 +72,7 @@ afterEach(() => {
 });
 
 describe('Finance: financial years, periods and closing', () => {
-  it('blocks access without finance.fy.view', async () => {
+  it('blocks access without finance.period.view', async () => {
     api = mockAppApi({
       session: authSession(),
       permissions: permissions(['billing.invoice.view']),

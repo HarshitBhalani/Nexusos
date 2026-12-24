@@ -25,7 +25,7 @@ export function DispatchDetailPage() {
   const navigate = useNavigate();
   const to = useWorkspacePath();
   const qc = useQueryClient();
-  const canDispatch = usePermission('orders.order.dispatch');
+  const canDispatch = usePermission('orders.dispatch.manage');
 
   const [deliverOpen, setDeliverOpen] = useState(false);
   const [deliverForm] = Form.useForm<{ reason?: string; allow_negative_stock?: boolean }>();
