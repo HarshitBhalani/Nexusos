@@ -251,7 +251,7 @@ func (l *Loader) LoadSupportGrant(ctx context.Context, grantID, userID uuid.UUID
 
 		var permSet permissions.Set
 		if scope == "write" {
-			permSet = permissions.NewSet(nil, true, true, nil)
+			permSet = permissions.NewSet(supportWriteKeys(), false, true, nil)
 		} else {
 			var keys []string
 			for _, p := range permissions.All() {
@@ -273,4 +273,26 @@ func (l *Loader) LoadSupportGrant(ctx context.Context, grantID, userID uuid.UUID
 		return nil
 	})
 	return out, err
+}
+
+// supportExcluded are never granted to platform support, even with a write
+// grant: who works in the tenant and with what rights, the tenant's own
+// settings, and reopening or closing statutory periods stay with the tenant.
+var supportExcluded = map[string]bool{
+	permissions.TenantSettingsManage: true,
+	permissions.FinancePeriodReopen:  true,
+	permissions.FinanceFYClose:       true,
+}
+
+// supportWriteKeys is the allow-list for a write-scope support grant (A13).
+// It is not owner access: owner-only actions stay unavailable.
+func supportWriteKeys() []string {
+	var keys []string
+	for _, p := range permissions.All() {
+		if p.Module == "team" || supportExcluded[p.Key] {
+			continue
+		}
+		keys = append(keys, p.Key)
+	}
+	return keys
 }

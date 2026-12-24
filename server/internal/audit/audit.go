@@ -12,6 +12,7 @@ import (
 	"github.com/jackc/pgx/v5"
 
 	"github.com/nexusos/nexusos/server/internal/shared/reqctx"
+	"github.com/nexusos/nexusos/server/internal/tenancy"
 )
 
 type Entry struct {
@@ -45,6 +46,11 @@ func ClientFrom(ctx context.Context) Client {
 }
 
 func Record(ctx context.Context, tx pgx.Tx, e Entry) error {
+	// Anything done inside a support session is done by platform support,
+	// whichever module records it (A13).
+	if tc, ok := tenancy.From(ctx); ok && tc.SupportGrantID != uuid.Nil && (e.ActorType == "" || e.ActorType == "user") {
+		e.ActorType = "platform_support"
+	}
 	if e.ActorType == "" {
 		e.ActorType = "user"
 	}

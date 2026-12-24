@@ -331,6 +331,35 @@ func TestPlatformSupportAccessGrantsAndEnforcement(t *testing.T) {
 		t.Fatalf("expected actor_type=platform_support on support write audit row, got %+v", createdLogs)
 	}
 
+	// A write grant is not owner access: who works in the tenant stays with the tenant.
+	a.do(t, "POST", "/team/invitations", map[string]any{"email": uniqueEmail("support-invite"), "role_ids": []string{}},
+		writeCall).must(t, 403)
+
+	// Modules that write audit rows directly also attribute them to support.
+	type branchRow struct {
+		ID               string `json:"id"`
+		BusinessEntityID string `json:"business_entity_id"`
+		Name             string `json:"name"`
+		Code             string `json:"code"`
+		Version          int    `json:"version"`
+	}
+	var branches []branchRow
+	a.do(t, "GET", "/branches", nil, writeCall).must(t, 200).into(t, &branches)
+	var b1 branchRow
+	for _, br := range branches {
+		if br.ID == w.b1 {
+			b1 = br
+		}
+	}
+	a.do(t, "PATCH", "/branches/"+w.b1, map[string]any{
+		"business_entity_id": b1.BusinessEntityID, "name": b1.Name + " (fixed)", "code": b1.Code, "version": b1.Version,
+	}, writeCall).must(t, 200)
+	var branchLogs []auditLogItemDTO
+	a.do(t, "GET", "/audit-logs?entity_type=branch&entity_id="+w.b1, nil, w.tok).must(t, 200).into(t, &branchLogs)
+	if len(branchLogs) == 0 || branchLogs[0].Action != "branch.updated" || branchLogs[0].ActorType != "platform_support" {
+		t.Fatalf("expected branch.updated by platform_support first, got %+v", branchLogs)
+	}
+
 	// Expire the write grant in DB and confirm immediate denial.
 	if _, err := pool(t, env.ownerURL, 1).Exec(testCtx(t),
 		`UPDATE support_access_grants SET expires_at = now() - interval '1 minute' WHERE id = $1`, writeGrant.ID); err != nil {
