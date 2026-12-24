@@ -78,8 +78,11 @@ func computeClosingSummary(ctx context.Context, tx pgx.Tx, startDate, endDate ti
 		SELECT
 			COALESCE((SELECT count(*) FROM invoices WHERE status = 'finalised' AND invoice_date BETWEEN $1 AND $2), 0)::int,
 			COALESCE((SELECT count(*) FROM invoices WHERE status = 'draft' AND invoice_date BETWEEN $1 AND $2), 0)::int,
-			COALESCE((SELECT SUM(subtotal) FROM invoices WHERE status = 'finalised' AND invoice_date BETWEEN $1 AND $2), 0)::text,
-			COALESCE((SELECT SUM(tax_total) FROM invoices WHERE status = 'finalised' AND invoice_date BETWEEN $1 AND $2), 0)::text,
+			-- Taxable sales and tax are net of credit notes issued in the year.
+			(COALESCE((SELECT SUM(subtotal) FROM invoices WHERE status = 'finalised' AND invoice_date BETWEEN $1 AND $2), 0)
+			 - COALESCE((SELECT SUM(subtotal) FROM credit_notes WHERE credit_date BETWEEN $1 AND $2), 0))::text,
+			(COALESCE((SELECT SUM(tax_total) FROM invoices WHERE status = 'finalised' AND invoice_date BETWEEN $1 AND $2), 0)
+			 - COALESCE((SELECT SUM(tax_total) FROM credit_notes WHERE credit_date BETWEEN $1 AND $2), 0))::text,
 			COALESCE((SELECT SUM(grand_total) FROM credit_notes WHERE credit_date BETWEEN $1 AND $2), 0)::text,
 			COALESCE((SELECT SUM(amount) FROM payments WHERE status <> 'cancelled' AND received_on BETWEEN $1 AND $2), 0)::text,
 			COALESCE((SELECT SUM(amount) FROM refunds WHERE refund_date BETWEEN $1 AND $2), 0)::text,

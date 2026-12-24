@@ -155,33 +155,60 @@ func runSalesRegister(ctx context.Context, tx pgx.Tx, def Definition, f Filter, 
 	}, total, rows.Err()
 }
 
+// salesLinesCTE is every finalised invoice line (positive, on its invoice
+// date) plus every credit note line (negative values, on its credit date),
+// each carrying the original invoice's classification. Sales and GST reports
+// group over it so returns and credit notes net into the period they belong to.
+const salesLinesCTE = `sales_lines AS (
+		SELECT i.branch_id, i.invoice_date AS doc_date, i.channel, i.id AS invoice_id, NULL::uuid AS credit_note_id,
+		       CASE WHEN COALESCE(i.customer_gstin, '') <> '' THEN 'B2B' ELSE 'B2C' END AS supply_category,
+		       i.doc_kind, i.place_of_supply_state AS place_of_supply,
+		       ii.sku, ii.name, ii.unit_code, ii.hsn_code, ii.tax_rate,
+		       ii.qty AS qty_sold, 0::numeric AS returned_qty,
+		       ii.taxable_value, ii.cgst, ii.sgst, ii.igst, ii.cess, ii.tax_total, ii.line_total
+		FROM invoice_items ii
+		JOIN invoices i ON i.id = ii.invoice_id
+		WHERE i.status = 'finalised'
+		UNION ALL
+		SELECT cn.branch_id, cn.credit_date, i.channel, NULL::uuid, cn.id,
+		       CASE WHEN COALESCE(i.customer_gstin, '') <> '' THEN 'B2B' ELSE 'B2C' END,
+		       i.doc_kind, i.place_of_supply_state,
+		       ii.sku, ii.name, ii.unit_code, ii.hsn_code, ii.tax_rate,
+		       0::numeric, cni.qty,
+		       -cni.taxable_value, -cni.cgst, -cni.sgst, -cni.igst, -cni.cess, -cni.tax_total, -cni.line_total
+		FROM credit_note_items cni
+		JOIN credit_notes cn ON cn.id = cni.credit_note_id
+		JOIN invoice_items ii ON ii.id = cni.invoice_item_id
+		JOIN invoices i ON i.id = cn.invoice_id
+	)`
+
 func runSalesByProduct(ctx context.Context, tx pgx.Tx, def Definition, f Filter, sortRaw string, limit, offset int, sc branchScope) (ReportResult, int, error) {
 	var w listq.Where
-	w.Add("i.status = 'finalised'")
-	addBranchScope(&w, "i.branch_id", f, sc)
+	addBranchScope(&w, "l.branch_id", f, sc)
 	if f.From != nil {
-		w.Add("i.invoice_date >= ?", *f.From)
+		w.Add("l.doc_date >= ?", *f.From)
 	}
 	if f.To != nil {
-		w.Add("i.invoice_date <= ?", *f.To)
+		w.Add("l.doc_date <= ?", *f.To)
 	}
 	if f.Channel != "" {
-		w.Add("i.channel = ?", f.Channel)
+		w.Add("l.channel = ?", f.Channel)
 	}
 	if f.Q != "" {
 		like := listq.LikePattern(f.Q)
-		w.Add("(ii.sku ILIKE ? OR ii.name ILIKE ?)", like, like)
+		w.Add("(l.sku ILIKE ? OR l.name ILIKE ?)", like, like)
 	}
 
-	cte := `WITH grouped AS (
-		SELECT ii.sku, MAX(ii.name) AS name, ii.unit_code, COALESCE(MAX(ii.hsn_code), '') AS hsn_code,
-		       SUM(ii.qty) AS qty_sold, SUM(ii.returned_qty) AS returned_qty,
-		       SUM(ii.qty - ii.returned_qty) AS net_qty,
-		       SUM(ii.taxable_value) AS taxable_value, SUM(ii.tax_total) AS tax_total,
-		       SUM(ii.line_total) AS line_total
-		FROM invoice_items ii
-		JOIN invoices i ON i.id = ii.invoice_id ` + w.SQL() + `
-		GROUP BY ii.sku, ii.unit_code
+	// Returns are netted in on the credit note's own date, with its own
+	// taxable value and tax, so a period shows what was actually reversed in it.
+	cte := `WITH ` + salesLinesCTE + `, grouped AS (
+		SELECT l.sku, MAX(l.name) AS name, l.unit_code, COALESCE(MAX(l.hsn_code), '') AS hsn_code,
+		       SUM(l.qty_sold) AS qty_sold, SUM(l.returned_qty) AS returned_qty,
+		       SUM(l.qty_sold - l.returned_qty) AS net_qty,
+		       SUM(l.taxable_value) AS taxable_value, SUM(l.tax_total) AS tax_total,
+		       SUM(l.line_total) AS line_total
+		FROM sales_lines l ` + w.SQL() + `
+		GROUP BY l.sku, l.unit_code
 	)`
 
 	var total int
@@ -233,34 +260,35 @@ func runSalesByProduct(ctx context.Context, tx pgx.Tx, def Definition, f Filter,
 
 func runGSTSalesSummary(ctx context.Context, tx pgx.Tx, def Definition, f Filter, sortRaw string, limit, offset int, sc branchScope) (ReportResult, int, error) {
 	var w listq.Where
-	w.Add("i.status = 'finalised'")
-	addBranchScope(&w, "i.branch_id", f, sc)
+	addBranchScope(&w, "l.branch_id", f, sc)
 	if f.From != nil {
-		w.Add("i.invoice_date >= ?", *f.From)
+		w.Add("l.doc_date >= ?", *f.From)
 	}
 	if f.To != nil {
-		w.Add("i.invoice_date <= ?", *f.To)
+		w.Add("l.doc_date <= ?", *f.To)
 	}
 
-	cte := `WITH grouped AS (
-		SELECT CASE WHEN COALESCE(i.customer_gstin, '') <> '' THEN 'B2B' ELSE 'B2C' END AS supply_category,
-		       i.doc_kind, i.place_of_supply_state AS place_of_supply, ii.tax_rate,
-		       count(DISTINCT i.id)::int AS invoice_count,
-		       SUM(ii.taxable_value) AS taxable_value, SUM(ii.cgst) AS cgst, SUM(ii.sgst) AS sgst,
-		       SUM(ii.igst) AS igst, SUM(ii.cess) AS cess, SUM(ii.tax_total) AS tax_total,
-		       SUM(ii.line_total) AS invoice_value
-		FROM invoice_items ii
-		JOIN invoices i ON i.id = ii.invoice_id ` + w.SQL() + `
-		GROUP BY supply_category, i.doc_kind, i.place_of_supply_state, ii.tax_rate
+	// Credit notes reduce output tax in the period they are issued, under the
+	// original invoice's category, place of supply and rate.
+	cte := `WITH ` + salesLinesCTE + `, grouped AS (
+		SELECT l.supply_category, l.doc_kind, l.place_of_supply, l.tax_rate,
+		       count(DISTINCT l.invoice_id)::int AS invoice_count,
+		       count(DISTINCT l.credit_note_id)::int AS credit_note_count,
+		       SUM(l.taxable_value) AS taxable_value, SUM(l.cgst) AS cgst, SUM(l.sgst) AS sgst,
+		       SUM(l.igst) AS igst, SUM(l.cess) AS cess, SUM(l.tax_total) AS tax_total,
+		       SUM(l.line_total) AS invoice_value
+		FROM sales_lines l ` + w.SQL() + `
+		GROUP BY l.supply_category, l.doc_kind, l.place_of_supply, l.tax_rate
 	)`
 
-	var total, invSum int
+	var total, invSum, cnSum int
 	var taxVal, cg, sg, ig, ce, taxTot, valTot string
 	if err := tx.QueryRow(ctx, cte+` SELECT count(*), COALESCE(SUM(invoice_count), 0)::int,
+		COALESCE(SUM(credit_note_count), 0)::int,
 		COALESCE(SUM(taxable_value), 0)::text, COALESCE(SUM(cgst), 0)::text, COALESCE(SUM(sgst), 0)::text,
 		COALESCE(SUM(igst), 0)::text, COALESCE(SUM(cess), 0)::text, COALESCE(SUM(tax_total), 0)::text,
 		COALESCE(SUM(invoice_value), 0)::text FROM grouped`, w.Args()...).
-		Scan(&total, &invSum, &taxVal, &cg, &sg, &ig, &ce, &taxTot, &valTot); err != nil {
+		Scan(&total, &invSum, &cnSum, &taxVal, &cg, &sg, &ig, &ce, &taxTot, &valTot); err != nil {
 		return ReportResult{}, 0, err
 	}
 
@@ -270,7 +298,7 @@ func runGSTSalesSummary(ctx context.Context, tx pgx.Tx, def Definition, f Filter
 
 	lArg, oArg := w.Arg(limit), w.Arg(offset)
 	rows, err := tx.Query(ctx, cte+` SELECT supply_category, doc_kind, place_of_supply, tax_rate::text, invoice_count,
-		taxable_value::text, cgst::text, sgst::text, igst::text, cess::text, tax_total::text, invoice_value::text
+		credit_note_count, taxable_value::text, cgst::text, sgst::text, igst::text, cess::text, tax_total::text, invoice_value::text
 		FROM grouped ORDER BY `+orderBy+` LIMIT `+lArg+` OFFSET `+oArg, w.Args()...)
 	if err != nil {
 		return ReportResult{}, 0, err
@@ -280,13 +308,13 @@ func runGSTSalesSummary(ctx context.Context, tx pgx.Tx, def Definition, f Filter
 	out := []map[string]any{}
 	for rows.Next() {
 		var cat, dk, pos, rate, rTv, rCg, rSg, rIg, rCe, rTt, rVal string
-		var cnt int
-		if err := rows.Scan(&cat, &dk, &pos, &rate, &cnt, &rTv, &rCg, &rSg, &rIg, &rCe, &rTt, &rVal); err != nil {
+		var cnt, cnCnt int
+		if err := rows.Scan(&cat, &dk, &pos, &rate, &cnt, &cnCnt, &rTv, &rCg, &rSg, &rIg, &rCe, &rTt, &rVal); err != nil {
 			return ReportResult{}, 0, err
 		}
 		out = append(out, map[string]any{
 			"supply_category": cat, "doc_kind": dk, "place_of_supply": pos, "tax_rate": money.FormatDB(rate),
-			"invoice_count": cnt, "taxable_value": money.FormatDB(rTv), "cgst": money.FormatDB(rCg),
+			"invoice_count": cnt, "credit_note_count": cnCnt, "taxable_value": money.FormatDB(rTv), "cgst": money.FormatDB(rCg),
 			"sgst": money.FormatDB(rSg), "igst": money.FormatDB(rIg), "cess": money.FormatDB(rCe),
 			"tax_total": money.FormatDB(rTt), "invoice_value": money.FormatDB(rVal),
 		})
@@ -295,7 +323,7 @@ func runGSTSalesSummary(ctx context.Context, tx pgx.Tx, def Definition, f Filter
 		Report: def,
 		Rows:   out,
 		Totals: map[string]any{
-			"invoice_count": invSum, "taxable_value": money.FormatDB(taxVal), "cgst": money.FormatDB(cg),
+			"invoice_count": invSum, "credit_note_count": cnSum, "taxable_value": money.FormatDB(taxVal), "cgst": money.FormatDB(cg),
 			"sgst": money.FormatDB(sg), "igst": money.FormatDB(ig), "cess": money.FormatDB(ce),
 			"tax_total": money.FormatDB(taxTot), "invoice_value": money.FormatDB(valTot),
 		},
@@ -304,27 +332,25 @@ func runGSTSalesSummary(ctx context.Context, tx pgx.Tx, def Definition, f Filter
 
 func runGSTHSNSummary(ctx context.Context, tx pgx.Tx, def Definition, f Filter, sortRaw string, limit, offset int, sc branchScope) (ReportResult, int, error) {
 	var w listq.Where
-	w.Add("i.status = 'finalised'")
-	addBranchScope(&w, "i.branch_id", f, sc)
+	addBranchScope(&w, "l.branch_id", f, sc)
 	if f.From != nil {
-		w.Add("i.invoice_date >= ?", *f.From)
+		w.Add("l.doc_date >= ?", *f.From)
 	}
 	if f.To != nil {
-		w.Add("i.invoice_date <= ?", *f.To)
+		w.Add("l.doc_date <= ?", *f.To)
 	}
 	if f.Q != "" {
 		like := listq.LikePattern(f.Q)
-		w.Add("COALESCE(ii.hsn_code, '') ILIKE ?", like)
+		w.Add("COALESCE(l.hsn_code, '') ILIKE ?", like)
 	}
 
-	cte := `WITH grouped AS (
-		SELECT COALESCE(ii.hsn_code, '') AS hsn_code, ii.unit_code, ii.tax_rate,
-		       SUM(ii.qty) AS total_qty, SUM(ii.taxable_value) AS taxable_value,
-		       SUM(ii.cgst) AS cgst, SUM(ii.sgst) AS sgst, SUM(ii.igst) AS igst, SUM(ii.cess) AS cess,
-		       SUM(ii.tax_total) AS tax_total, SUM(ii.line_total) AS line_total
-		FROM invoice_items ii
-		JOIN invoices i ON i.id = ii.invoice_id ` + w.SQL() + `
-		GROUP BY COALESCE(ii.hsn_code, ''), ii.unit_code, ii.tax_rate
+	cte := `WITH ` + salesLinesCTE + `, grouped AS (
+		SELECT COALESCE(l.hsn_code, '') AS hsn_code, l.unit_code, l.tax_rate,
+		       SUM(l.qty_sold - l.returned_qty) AS total_qty, SUM(l.taxable_value) AS taxable_value,
+		       SUM(l.cgst) AS cgst, SUM(l.sgst) AS sgst, SUM(l.igst) AS igst, SUM(l.cess) AS cess,
+		       SUM(l.tax_total) AS tax_total, SUM(l.line_total) AS line_total
+		FROM sales_lines l ` + w.SQL() + `
+		GROUP BY COALESCE(l.hsn_code, ''), l.unit_code, l.tax_rate
 	)`
 
 	var total int

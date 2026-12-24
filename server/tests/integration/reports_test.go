@@ -3,11 +3,13 @@
 package integration
 
 import (
+	"fmt"
 	"strings"
 	"testing"
 	"time"
 
 	"github.com/hibiken/asynq"
+	"github.com/shopspring/decimal"
 
 	"github.com/nexusos/nexusos/server/internal/modules/dataio"
 	"github.com/nexusos/nexusos/server/internal/platform/jobs"
@@ -160,6 +162,35 @@ func TestReportsCatalogueQueriesAndReconciliation(t *testing.T) {
 		a.do(t, "GET", "/reports/order_fulfilment?branch_id="+w.b1, nil, sales).must(t, 200).into(t, &of)
 		if len(of.Rows) != 1 || of.Totals["grand_total"] != ord.GrandTotal {
 			t.Fatalf("order_fulfilment mismatch: %+v", of)
+		}
+	})
+
+	t.Run("credit notes net into sales and GST reports in their own period", func(t *testing.T) {
+		var cn creditNoteDTO
+		a.do(t, "POST", "/invoices/"+inv.ID+"/credit-notes", map[string]any{"reason": "One carton damaged",
+			"lines": []any{ret(0, "1", true)}}, tok.with("cn-rep-01")).must(t, 201).into(t, &cn)
+		sub := func(x, y string) string {
+			return decimal.RequireFromString(x).Sub(decimal.RequireFromString(y)).StringFixed(2)
+		}
+		netTax, netTaxable := sub(inv.TaxTotal, cn.TaxTotal), sub(inv.Subtotal, cn.Subtotal)
+
+		var gstSum reportResultDTO
+		a.do(t, "GET", "/reports/gst_sales_summary?branch_id="+w.b1, nil, b1Mgr).must(t, 200).into(t, &gstSum)
+		if gstSum.Totals["tax_total"] != netTax || gstSum.Totals["taxable_value"] != netTaxable ||
+			fmt.Sprint(gstSum.Totals["credit_note_count"]) != "1" {
+			t.Fatalf("gst_sales_summary not net of credit note: %+v (want tax %s taxable %s)", gstSum.Totals, netTax, netTaxable)
+		}
+
+		var hsnSum reportResultDTO
+		a.do(t, "GET", "/reports/gst_hsn_summary?branch_id="+w.b1, nil, b1Mgr).must(t, 200).into(t, &hsnSum)
+		if hsnSum.Totals["tax_total"] != netTax || hsnSum.Totals["total_qty"] != "3.00" {
+			t.Fatalf("gst_hsn_summary not net of credit note: %+v (want tax %s, qty 3)", hsnSum.Totals, netTax)
+		}
+
+		var sp reportResultDTO
+		a.do(t, "GET", "/reports/sales_by_product?branch_id="+w.b1, nil, b1Mgr).must(t, 200).into(t, &sp)
+		if sp.Totals["returned_qty"] != "1.00" || sp.Totals["net_qty"] != "3.00" || sp.Totals["tax_total"] != netTax {
+			t.Fatalf("sales_by_product not net of credit note: %+v", sp.Totals)
 		}
 	})
 }
