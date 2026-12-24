@@ -8,6 +8,7 @@ import (
 	"github.com/go-chi/chi/v5"
 	chimw "github.com/go-chi/chi/v5/middleware"
 
+	"github.com/nexusos/nexusos/server/internal/platform/metrics"
 	"github.com/nexusos/nexusos/server/internal/shared/reqctx"
 )
 
@@ -25,6 +26,9 @@ func AccessLog(log *slog.Logger) func(http.Handler) http.Handler {
 			route := r.URL.Path
 			if rc := chi.RouteContext(r.Context()); rc != nil && rc.RoutePattern() != "" {
 				route = rc.RoutePattern()
+			}
+			if !quietPaths[r.URL.Path] {
+				metrics.ObserveHTTP(r.Method, route, ww.Status(), time.Since(start))
 			}
 			level := slog.LevelInfo
 			switch {

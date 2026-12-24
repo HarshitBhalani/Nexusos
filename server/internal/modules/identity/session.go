@@ -13,6 +13,7 @@ import (
 	"github.com/nexusos/nexusos/server/internal/auth"
 	"github.com/nexusos/nexusos/server/internal/platform/database"
 	"github.com/nexusos/nexusos/server/internal/platform/mailer"
+	"github.com/nexusos/nexusos/server/internal/platform/metrics"
 	"github.com/nexusos/nexusos/server/internal/shared/apperr"
 )
 
@@ -204,6 +205,7 @@ func (s *Service) Refresh(ctx context.Context, rawToken string) (Issued, error) 
 	}
 	if reusedUser != uuid.Nil {
 		s.markRevoked(ctx, revokedSess)
+		metrics.RefreshReuse()
 		s.log.WarnContext(ctx, "refresh token reuse: session revoked", "user_id", reusedUser, "session_id", revokedSess)
 		s.sendEmail(ctx, reusedEmail, mailer.TplSessionRevoked, map[string]string{"name": reusedName})
 	}

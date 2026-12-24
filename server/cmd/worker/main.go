@@ -36,6 +36,7 @@ import (
 	"github.com/nexusos/nexusos/server/internal/platform/jobs"
 	"github.com/nexusos/nexusos/server/internal/platform/logger"
 	"github.com/nexusos/nexusos/server/internal/platform/mailer"
+	"github.com/nexusos/nexusos/server/internal/platform/metrics"
 	"github.com/nexusos/nexusos/server/internal/platform/redisx"
 	"github.com/nexusos/nexusos/server/internal/platform/storage"
 )
@@ -68,6 +69,9 @@ func run() error {
 		return err
 	}
 	defer pool.Close()
+	metrics.Default.SetService(serviceName)
+	metrics.RegisterPool(func() metrics.PoolStats { return pool.Stat() })
+	metrics.Serve(ctx, cfg.MetricsAddr, log)
 
 	redisOpt, err := jobs.RedisOpt(cfg.RedisURL)
 	if err != nil {
@@ -94,6 +98,7 @@ func run() error {
 		LogLevel:    asynq.WarnLevel,
 		ErrorHandler: asynq.ErrorHandlerFunc(func(ctx context.Context, t *asynq.Task, err error) {
 			log.ErrorContext(ctx, "task failed", "type", t.Type(), "error", err)
+			metrics.JobFailed(t.Type())
 		}),
 	})
 

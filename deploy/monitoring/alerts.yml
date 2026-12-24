@@ -1,4 +1,5 @@
 # NexusOS Prometheus alerting rules (docs/02-system-architecture.md, docs/14-security-checklist.md)
+# Series come from the API and worker /metrics listeners (METRICS_ADDR, internal/platform/metrics).
 groups:
   - name: nexusos-api-slo
     rules:
@@ -33,7 +34,7 @@ groups:
           summary: "NexusOS write p95 latency exceeded 600ms NFR"
 
       - alert: NexusOSDBPoolSaturated
-        expr: nexusos_db_pool_acquired_conns / clamp_min(nexusos_db_pool_max_conns, 1) > 0.85
+        expr: max by (service, instance) (nexusos_db_pool_acquired_conns / clamp_min(nexusos_db_pool_max_conns, 1)) > 0.85
         for: 3m
         labels:
           severity: critical
@@ -41,7 +42,7 @@ groups:
           summary: "Postgres connection pool > 85% acquired"
 
       - alert: NexusOSJobFailuresSpike
-        expr: increase(asynq_tasks_failed_total[15m]) > 20
+        expr: sum(increase(nexusos_jobs_failed_total{service="nexusos-worker"}[15m])) > 20
         for: 5m
         labels:
           severity: warning
@@ -49,7 +50,7 @@ groups:
           summary: "Asynq worker background job failure spike detected"
 
       - alert: NexusOSRefreshReuseAnomaly
-        expr: increase(nexusos_auth_refresh_reuse_total[10m]) > 10
+        expr: sum(increase(nexusos_auth_refresh_reuse_total[10m])) > 10
         for: 2m
         labels:
           severity: critical

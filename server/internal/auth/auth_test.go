@@ -167,3 +167,42 @@ func TestOTP(t *testing.T) {
 		t.Fatal("NormaliseOTP wrong")
 	}
 }
+
+func TestTokenKeyRotation(t *testing.T) {
+	oldSeed, _ := GenerateSeed()
+	newSeed, _ := GenerateSeed()
+	oldIssuer, err := NewTokenIssuer(oldSeed, "k1", 15*time.Minute)
+	if err != nil {
+		t.Fatal(err)
+	}
+	tok, _, err := oldIssuer.Issue(uuid.New(), uuid.New(), nil, nil, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	rotated, err := NewTokenIssuer(newSeed, "k2", 15*time.Minute)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := rotated.Parse(tok); err == nil {
+		t.Fatal("token of an unknown key accepted")
+	}
+	if err := rotated.AcceptPrevious(newSeed, "k2"); err == nil {
+		t.Fatal("previous key id equal to the current one accepted")
+	}
+	if err := rotated.AcceptPrevious(oldSeed, "k1"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := rotated.Parse(tok); err != nil {
+		t.Fatalf("token of the previous key rejected during rotation: %v", err)
+	}
+	// A token claiming the previous kid but signed with another key fails.
+	impostor, _ := NewTokenIssuer(newSeed, "k1", 15*time.Minute)
+	forged, _, _ := impostor.Issue(uuid.New(), uuid.New(), nil, nil, 0)
+	if _, err := rotated.Parse(forged); err == nil {
+		t.Fatal("forged token accepted")
+	}
+	fresh, _, _ := rotated.Issue(uuid.New(), uuid.New(), nil, nil, 0)
+	if _, err := rotated.Parse(fresh); err != nil {
+		t.Fatal(err)
+	}
+}

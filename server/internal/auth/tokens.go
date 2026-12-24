@@ -35,8 +35,11 @@ type TokenIssuer struct {
 	keyID string
 	priv  ed25519.PrivateKey
 	pub   ed25519.PublicKey
-	ttl   time.Duration
-	now   func() time.Time
+	// verify holds the keys tokens are accepted under, by key id: the
+	// signing key and, during a rotation, the previous one.
+	verify map[string]ed25519.PublicKey
+	ttl    time.Duration
+	now    func() time.Time
 }
 
 // NewTokenIssuer builds an issuer from a 32-byte Ed25519 seed.
@@ -48,7 +51,22 @@ func NewTokenIssuer(seed []byte, keyID string, ttl time.Duration) (*TokenIssuer,
 		return nil, errors.New("key id is required")
 	}
 	priv := ed25519.NewKeyFromSeed(seed)
-	return &TokenIssuer{keyID: keyID, priv: priv, pub: priv.Public().(ed25519.PublicKey), ttl: ttl, now: time.Now}, nil
+	pub := priv.Public().(ed25519.PublicKey)
+	return &TokenIssuer{keyID: keyID, priv: priv, pub: pub, verify: map[string]ed25519.PublicKey{keyID: pub}, ttl: ttl, now: time.Now}, nil
+}
+
+// AcceptPrevious keeps verifying tokens signed with the key being rotated out,
+// so a rotation does not sign everyone out. New tokens are signed only with
+// the current key; drop the previous one after one access-token TTL.
+func (t *TokenIssuer) AcceptPrevious(seed []byte, keyID string) error {
+	if len(seed) != ed25519.SeedSize {
+		return fmt.Errorf("previous signing key seed must be %d bytes, got %d", ed25519.SeedSize, len(seed))
+	}
+	if keyID == "" || keyID == t.keyID {
+		return errors.New("previous key id must be set and differ from the current key id")
+	}
+	t.verify[keyID] = ed25519.NewKeyFromSeed(seed).Public().(ed25519.PublicKey)
+	return nil
 }
 
 // GenerateSeed returns a random Ed25519 seed (for local development keys).
@@ -96,10 +114,12 @@ var ErrTokenExpired = errors.New("access token expired")
 func (t *TokenIssuer) Parse(raw string) (AccessClaims, error) {
 	var claims AccessClaims
 	_, err := jwt.ParseWithClaims(raw, &claims, func(tok *jwt.Token) (any, error) {
-		if kid, _ := tok.Header["kid"].(string); kid != t.keyID {
+		kid, _ := tok.Header["kid"].(string)
+		pub, ok := t.verify[kid]
+		if !ok {
 			return nil, fmt.Errorf("unknown key id %q", kid)
 		}
-		return t.pub, nil
+		return pub, nil
 	},
 		jwt.WithValidMethods([]string{jwt.SigningMethodEdDSA.Alg()}),
 		jwt.WithIssuer(tokenIssuer),

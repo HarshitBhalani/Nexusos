@@ -113,10 +113,12 @@ API, worker and scheduler read the same variables.
 | `STORAGE_DRIVER` / `STORAGE_DIR` | | `local` / `var/files` |
 | `APP_ENV` | | `local` (`local`, `test`, `staging`, `production`) |
 | `HTTP_ADDR` | | `:8080` |
+| `METRICS_ADDR` | | none (off). Prometheus scrape listener for `/metrics` (API and worker), e.g. `:9090`; keep it on an internal network. Alert rules: `deploy/monitoring/alerts.yml` |
 | `CORS_ALLOWED_ORIGINS` | | none (comma-separated; https required in staging/production) |
 | `TRUSTED_PROXIES` | | none. CIDRs allowed to set `X-Forwarded-For` (the reverse proxy in front of the API) |
 | `AUTH_JWT_SEED` | staging/production | generated in local/test. Base64 of exactly 32 bytes (Ed25519 seed) |
 | `AUTH_JWT_KEY_ID` | | `k1` |
+| `AUTH_JWT_PREVIOUS_SEED`, `AUTH_JWT_PREVIOUS_KEY_ID` | | none. During a key rotation: the old seed and id, still accepted for verification. Remove them once one `AUTH_ACCESS_TTL` has passed |
 | `AUTH_OTP_SECRET` | staging/production | generated in local/test. Base64 of at least 32 bytes |
 | `AUTH_ACCESS_TTL` | | `15m` (max `1h`) |
 | `AUTH_COOKIE_SECURE` | | `false` in local/test, else `true` |

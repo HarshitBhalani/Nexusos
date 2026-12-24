@@ -28,6 +28,7 @@ const (
 type Config struct {
 	Env                Env
 	HTTPAddr           string
+	MetricsAddr        string // Prometheus scrape listener; empty disables it
 	DatabaseURL        string
 	DBMaxConns         int32
 	RedisURL           string
@@ -66,12 +67,16 @@ type Storage struct {
 // at startup (Ephemeral=true): sessions and pending OTPs then don't survive a
 // restart. In staging/production they are required.
 type Auth struct {
-	JWTSeed      []byte // 32-byte Ed25519 seed (AUTH_JWT_SEED, base64)
-	JWTKeyID     string
-	OTPSecret    []byte // >= 32 bytes (AUTH_OTP_SECRET, base64)
-	AccessTTL    time.Duration
-	CookieSecure bool
-	Ephemeral    bool
+	JWTSeed  []byte // 32-byte Ed25519 seed (AUTH_JWT_SEED, base64)
+	JWTKeyID string
+	// JWTPreviousSeed/KeyID: the key being rotated out, still accepted for
+	// verification (AUTH_JWT_PREVIOUS_SEED, AUTH_JWT_PREVIOUS_KEY_ID).
+	JWTPreviousSeed  []byte
+	JWTPreviousKeyID string
+	OTPSecret        []byte // >= 32 bytes (AUTH_OTP_SECRET, base64)
+	AccessTTL        time.Duration
+	CookieSecure     bool
+	Ephemeral        bool
 }
 
 type Mail struct {
@@ -128,6 +133,7 @@ func load(lookup func(string) (string, bool)) (Config, error) {
 	cfg := Config{
 		Env:             Env(get("APP_ENV", string(EnvLocal))),
 		HTTPAddr:        get("HTTP_ADDR", ":8080"),
+		MetricsAddr:     get("METRICS_ADDR", ""),
 		DatabaseURL:     required("DATABASE_URL"),
 		RedisURL:        required("REDIS_URL"),
 		LogFormat:       get("LOG_FORMAT", "json"),
@@ -250,6 +256,13 @@ func loadAuth(get func(string, string) string, duration func(string, string) tim
 		errs = append(errs, errors.New("AUTH_JWT_SEED must decode to exactly 32 bytes"))
 	}
 	a.OTPSecret = decode("AUTH_OTP_SECRET", 32)
+	a.JWTPreviousSeed = decode("AUTH_JWT_PREVIOUS_SEED", 32)
+	a.JWTPreviousKeyID = get("AUTH_JWT_PREVIOUS_KEY_ID", "")
+	if (a.JWTPreviousSeed == nil) != (a.JWTPreviousKeyID == "") {
+		errs = append(errs, errors.New("AUTH_JWT_PREVIOUS_SEED and AUTH_JWT_PREVIOUS_KEY_ID must be set together"))
+	} else if a.JWTPreviousSeed != nil && (len(a.JWTPreviousSeed) != 32 || a.JWTPreviousKeyID == a.JWTKeyID) {
+		errs = append(errs, errors.New("AUTH_JWT_PREVIOUS_SEED must be 32 bytes and AUTH_JWT_PREVIOUS_KEY_ID must differ from AUTH_JWT_KEY_ID"))
+	}
 
 	if a.JWTSeed == nil || a.OTPSecret == nil {
 		if cfg.IsProduction() {

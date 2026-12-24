@@ -51,6 +51,7 @@ import (
 	"github.com/nexusos/nexusos/server/internal/platform/httpserver"
 	"github.com/nexusos/nexusos/server/internal/platform/jobs"
 	"github.com/nexusos/nexusos/server/internal/platform/logger"
+	"github.com/nexusos/nexusos/server/internal/platform/metrics"
 	"github.com/nexusos/nexusos/server/internal/platform/redisx"
 	"github.com/nexusos/nexusos/server/internal/platform/storage"
 	"github.com/nexusos/nexusos/server/migrations"
@@ -87,6 +88,9 @@ func run() error {
 		return err
 	}
 	defer pool.Close()
+	metrics.Default.SetService(serviceName)
+	metrics.RegisterPool(func() metrics.PoolStats { return pool.Stat() })
+	metrics.Serve(ctx, cfg.MetricsAddr, log)
 
 	rdb, err := redisx.Connect(ctx, cfg.RedisURL, log)
 	if err != nil {
@@ -113,6 +117,12 @@ func run() error {
 	tokens, err := auth.NewTokenIssuer(cfg.Auth.JWTSeed, cfg.Auth.JWTKeyID, cfg.Auth.AccessTTL)
 	if err != nil {
 		return err
+	}
+	if cfg.Auth.JWTPreviousSeed != nil {
+		if err := tokens.AcceptPrevious(cfg.Auth.JWTPreviousSeed, cfg.Auth.JWTPreviousKeyID); err != nil {
+			return err
+		}
+		log.Info("accepting access tokens of the previous signing key", "key_id", cfg.Auth.JWTPreviousKeyID)
 	}
 	otp, err := auth.NewOTPHasher(cfg.Auth.OTPSecret)
 	if err != nil {
