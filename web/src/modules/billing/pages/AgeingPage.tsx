@@ -314,6 +314,8 @@ export function AgeingPage() {
                 aria-label="As of date"
                 format="D MMM YYYY"
                 placeholder="As of date"
+                // Ageing uses current balances: it can project ahead, not rebuild the past.
+                disabledDate={(d) => d.isBefore(dayjs(), 'day')}
                 value={
                   list.state.filters.as_of === undefined ? null : dayjs(list.state.filters.as_of)
                 }

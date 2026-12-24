@@ -95,6 +95,24 @@ func tenantToday(ctx context.Context, tx pgx.Tx) (time.Time, error) {
 	return today, err
 }
 
+// resolveAsOf defaults as_of to today. Ageing is computed from current
+// balances (allocations are not kept historically), so it can project a
+// future date but can't reconstruct a past one: a past as_of is refused
+// rather than answered with today's figures.
+func resolveAsOf(ctx context.Context, tx pgx.Tx, asOf *time.Time) (*time.Time, error) {
+	today, err := tenantToday(ctx, tx)
+	if err != nil {
+		return nil, err
+	}
+	if asOf == nil {
+		return &today, nil
+	}
+	if asOf.Before(today) {
+		return nil, httpx.FieldErrors{"as_of": "Ageing uses current balances, so as_of can't be before today."}.Err()
+	}
+	return asOf, nil
+}
+
 func ageingCTE(branchID *uuid.UUID, asOfIdx int) (string, []any) {
 	args := []any{}
 	branchCondInv := ""
@@ -159,13 +177,9 @@ func (s *Service) Ageing(ctx context.Context, p listq.Params, f AgeingFilter) (A
 		total int
 	)
 	err := s.tx.WithTenantTx(ctx, func(tx pgx.Tx) error {
-		asOf := f.AsOf
-		if asOf == nil {
-			today, err := tenantToday(ctx, tx)
-			if err != nil {
-				return err
-			}
-			asOf = &today
+		asOf, err := resolveAsOf(ctx, tx, f.AsOf)
+		if err != nil {
+			return err
 		}
 		out.AsOf = asOf.Format(dateLayout)
 		out.Customers = []CustomerAgeingRow{}
@@ -267,12 +281,9 @@ func (s *Service) Ageing(ctx context.Context, p listq.Params, f AgeingFilter) (A
 func (s *Service) CustomerAgeingOf(ctx context.Context, customerID uuid.UUID, asOf *time.Time, branchID *uuid.UUID) (CustomerAgeing, error) {
 	var out CustomerAgeing
 	err := s.tx.WithTenantTx(ctx, func(tx pgx.Tx) error {
-		if asOf == nil {
-			today, err := tenantToday(ctx, tx)
-			if err != nil {
-				return err
-			}
-			asOf = &today
+		asOf, err := resolveAsOf(ctx, tx, asOf)
+		if err != nil {
+			return err
 		}
 		out.AsOf = asOf.Format(dateLayout)
 		out.Invoices = []AgeingInvoice{}
@@ -286,7 +297,7 @@ func (s *Service) CustomerAgeingOf(ctx context.Context, customerID uuid.UUID, as
 			gid   *uuid.UUID
 			gname *string
 		)
-		err := tx.QueryRow(ctx, cte+`
+		err = tx.QueryRow(ctx, cte+`
 			SELECT customer_id, customer_name, group_id, group_name, invoice_count,
 			       curr_num::text, d1_30_num::text, d31_60_num::text, d61_90_num::text, days_90_plus_num::text,
 			       total_due_num::text, opening_num::text, unalloc_num::text, outstanding_num::text

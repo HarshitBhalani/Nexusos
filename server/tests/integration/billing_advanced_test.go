@@ -551,6 +551,9 @@ func TestPaymentsAllocationReconcileCancelRefundAndAgeing(t *testing.T) {
 			Customers []customerAgeingRowDTO `json:"customers"`
 		}
 		a.do(t, "GET", "/receivables/ageing?only_overdue=true&as_of="+asOf100, nil, tok).must(t, 200).into(t, &rep)
+		// A past as_of would silently show today's balances, so it is refused.
+		a.do(t, "GET", "/receivables/ageing?as_of=2020-01-01", nil, tok).code(t, 422, "VALIDATION_FAILED")
+		a.do(t, "GET", "/customers/"+cust.ID+"/ageing?as_of=2020-01-01", nil, tok).code(t, 422, "VALIDATION_FAILED")
 		if rep.Totals.Days90Plus == "0.00" || len(rep.Customers) != 1 || rep.Customers[0].Customer.ID != cust.ID {
 			t.Fatalf("unexpected tenant ageing report at +100d: %+v", rep)
 		}
