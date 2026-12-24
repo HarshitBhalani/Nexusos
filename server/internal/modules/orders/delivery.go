@@ -1045,6 +1045,17 @@ func (s *Service) DeliverStop(ctx context.Context, stopID uuid.UUID, in StopDeli
 		if err := applyDeliveryStockTx(ctx, tx, d, typesMap, retMap, priorDamaged, false, in.AllowNegativeStock); err != nil {
 			return err
 		}
+		// Credit what the customer didn't keep before COD is allocated, so
+		// the cash settles the reduced invoice.
+		creditNotes, err := s.creditDeliveryReturnsTx(ctx, tx, d, retMap, priorDamaged,
+			fmt.Sprintf("Not accepted on delivery of %s (run %s)", d.Number, run.Number))
+		if err != nil {
+			return err
+		}
+		creditNoteIDs := make([]uuid.UUID, len(creditNotes))
+		for i, cn := range creditNotes {
+			creditNoteIDs[i] = cn.ID
+		}
 
 		var codPaymentID *uuid.UUID
 		if codCollected.IsPositive() {
@@ -1104,6 +1115,7 @@ func (s *Service) DeliverStop(ctx context.Context, stopID uuid.UUID, in StopDeli
 			map[string]any{
 				"status": "delivered", "dispatch_id": d.ID, "cod_collected": out.CodCollected,
 				"cod_payment_id": codPaymentID, "proof_file_id": out.ProofFileID, "returns": len(cleanReturns),
+				"credit_note_ids": creditNoteIDs,
 			})
 	})
 	return out, err
@@ -2056,4 +2068,98 @@ func dedupeUUIDs(ids []uuid.UUID) []uuid.UUID {
 		}
 	}
 	return out
+}
+
+// creditDeliveryReturnsTx issues credit notes for everything on a delivered
+// dispatch that the customer did not keep: goods refused at the door
+// (restocked), goods damaged now, and goods damaged on earlier failed
+// attempts. The stock side was already posted by applyDeliveryStockTx; this
+// reduces the invoice and the receivable to what was actually supplied (R3).
+func (s *Service) creditDeliveryReturnsTx(ctx context.Context, tx pgx.Tx, d Dispatch,
+	retMap map[uuid.UUID]variantRetQty, priorDamaged map[uuid.UUID]decimal.Decimal, reason string) ([]billing.CreditNote, error) {
+	remRet := make(map[uuid.UUID]variantRetQty, len(retMap))
+	for k, v := range retMap {
+		remRet[k] = v
+	}
+	remPrior := make(map[uuid.UUID]decimal.Decimal, len(priorDamaged))
+	for k, v := range priorDamaged {
+		remPrior[k] = v
+	}
+
+	var credit []billing.ReturnCreditLine
+	for _, dl := range d.Lines {
+		lineQty := decimal.RequireFromString(dl.Qty)
+		prior := decimal.Min(lineQty, remPrior[dl.VariantID])
+		remPrior[dl.VariantID] = remPrior[dl.VariantID].Sub(prior)
+		left := lineQty.Sub(prior)
+		rq := remRet[dl.VariantID]
+		good := decimal.Min(left, rq.returned)
+		rq.returned = rq.returned.Sub(good)
+		damaged := decimal.Min(left.Sub(good), rq.damaged)
+		rq.damaged = rq.damaged.Sub(damaged)
+		remRet[dl.VariantID] = rq
+
+		lost := prior.Add(damaged)
+		for _, part := range []struct {
+			qty     decimal.Decimal
+			restock bool
+		}{{good, true}, {lost, false}} {
+			if !part.qty.IsPositive() {
+				continue
+			}
+			lines, err := invoiceItemsForDispatchLine(ctx, tx, dl, part.qty)
+			if err != nil {
+				return nil, err
+			}
+			for i := range lines {
+				lines[i].Restock = part.restock
+			}
+			credit = append(credit, lines...)
+		}
+	}
+	if len(credit) == 0 {
+		return nil, nil
+	}
+	return s.billing.IssueReturnCreditNotesTx(ctx, tx, reason, credit)
+}
+
+// invoiceItemsForDispatchLine finds the finalised invoice lines that billed a
+// dispatch line: the dispatch invoice's own line, else (for orders invoiced
+// early) the order line's invoice lines with quantity still creditable.
+func invoiceItemsForDispatchLine(ctx context.Context, tx pgx.Tx, dl DispatchLine, qty decimal.Decimal) ([]billing.ReturnCreditLine, error) {
+	rows, err := tx.Query(ctx, `SELECT ii.id, (ii.qty - ii.returned_qty)::text
+		FROM invoice_items ii JOIN invoices i ON i.id = ii.invoice_id
+		WHERE i.status = 'finalised' AND ii.qty > ii.returned_qty
+		  AND (ii.dispatch_line_id = $1 OR (ii.dispatch_line_id IS NULL AND ii.order_item_id = $2))
+		ORDER BY (ii.dispatch_line_id IS NULL), i.created_at DESC, ii.position`, dl.ID, dl.OrderItemID)
+	if err != nil {
+		return nil, err
+	}
+	type avail struct {
+		id  uuid.UUID
+		qty string
+	}
+	items, err := pgx.CollectRows(rows, func(r pgx.CollectableRow) (avail, error) {
+		var a avail
+		err := r.Scan(&a.id, &a.qty)
+		return a, err
+	})
+	if err != nil {
+		return nil, err
+	}
+	var out []billing.ReturnCreditLine
+	left := qty
+	for _, it := range items {
+		if !left.IsPositive() {
+			break
+		}
+		take := decimal.Min(left, decimal.RequireFromString(it.qty))
+		out = append(out, billing.ReturnCreditLine{InvoiceItemID: it.id, Qty: take})
+		left = left.Sub(take)
+	}
+	if left.IsPositive() {
+		return nil, apperr.Conflict("RETURN_NOT_INVOICED",
+			"Some returned goods aren't on a finalised invoice, so they can't be credited.")
+	}
+	return out, nil
 }

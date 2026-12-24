@@ -17,6 +17,9 @@ ALTER TABLE invoices DROP COLUMN IF EXISTS counter_status;
 ALTER TABLE invoices DROP COLUMN IF EXISTS amount_credited;
 ALTER TABLE invoices DROP COLUMN IF EXISTS discount_total;
 ALTER TABLE invoices DROP COLUMN IF EXISTS pos_session_id;
+-- Credits are gone with amount_credited: restate payment status from payments alone.
+UPDATE invoices SET payment_status = CASE WHEN amount_paid = 0 AND grand_total > 0 THEN 'unpaid'
+                                          WHEN amount_paid < grand_total THEN 'partial' ELSE 'paid' END;
 ALTER TABLE invoices
   ADD CHECK (amount_paid >= 0 AND amount_paid <= grand_total),
   ADD CHECK (payment_status = CASE WHEN amount_paid = 0 AND grand_total > 0 THEN 'unpaid'

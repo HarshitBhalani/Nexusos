@@ -334,6 +334,27 @@ func TestDeliveryRunsAndExecution(t *testing.T) {
 			t.Fatalf("expected DC net deduction 4 (3 delivered + 1 damaged), got %s", deltaOH)
 		}
 
+		// R3: what the customer didn't keep is credited, so the invoice and the
+		// receivable match what was supplied (COD: 1 of 5; DC: 1 returned + 1 damaged of 5).
+		creditedOf := func(invoiceID string) (returned, notes string, unitCredit bool) {
+			t.Helper()
+			if err := pool(t, env.ownerURL, 1).QueryRow(testCtx(t), `SELECT
+					(SELECT SUM(returned_qty) FROM invoice_items WHERE invoice_id = $1)::numeric(18,2)::text,
+					(SELECT count(*) FROM credit_notes WHERE invoice_id = $1)::text,
+					(SELECT SUM(grand_total) FROM credit_notes WHERE invoice_id = $1) > 0`, invoiceID).
+				Scan(&returned, &notes, &unitCredit); err != nil {
+				t.Fatal(err)
+			}
+			return returned, notes, unitCredit
+		}
+		if ret, n, ok := creditedOf(*dispCOD.InvoiceID); ret != "1.00" || n != "1" || !ok {
+			t.Fatalf("COD return not credited: returned=%s notes=%s positive=%v", ret, n, ok)
+		}
+		if ret, n, ok := creditedOf(*dispDC.InvoiceID); ret != "2.00" || n != "1" || !ok {
+			t.Fatalf("DC return/damage not credited: returned=%s notes=%s positive=%v", ret, n, ok)
+		}
+		checkReceivables(t, tenantID)
+
 		// Verify DailySheet summarizes completed run, COD & items accurately!
 		var sheet dailySheetDTO
 		a.do(t, "GET", "/delivery-runs/"+run1.ID+"/sheet", nil, tok).must(t, 200).into(t, &sheet)

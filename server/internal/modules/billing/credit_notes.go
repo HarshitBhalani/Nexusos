@@ -280,8 +280,41 @@ func (s *Service) IssueCreditNote(ctx context.Context, invoiceID uuid.UUID, in C
 		return CreditNote{}, err
 	}
 
+	return creditNoteInTx(ctx, s, creditNoteSpec{invoiceID: invoiceID, reason: reason, returns: returns,
+		refunds: refunds, restTo: in.RefundRestTo, restRef: restRef, postStock: true, checkPerm: true})
+}
+
+// creditNoteSpec is a validated credit note request.
+type creditNoteSpec struct {
+	invoiceID uuid.UUID
+	reason    string
+	returns   []cleanReturn
+	refunds   []cleanPayment
+	restTo    *uuid.UUID
+	restRef   string
+	// postStock posts sale_return movements for restocked lines; off when
+	// the caller has already moved the goods (delivery returns).
+	postStock bool
+	// checkPerm requires credit-note permission of the acting user; off for
+	// credit notes the system issues as part of another audited action.
+	checkPerm bool
+}
+
+func creditNoteInTx(ctx context.Context, s *Service, sp creditNoteSpec) (CreditNote, error) {
 	var out CreditNote
 	err := s.tx.WithTenantTx(ctx, func(tx pgx.Tx) error {
+		var err error
+		out, err = s.issueCreditNoteTx(ctx, tx, sp)
+		return err
+	})
+	return out, err
+}
+
+// issueCreditNoteTx issues a credit note inside tx (R3, A9, C1).
+func (s *Service) issueCreditNoteTx(ctx context.Context, tx pgx.Tx, sp creditNoteSpec) (CreditNote, error) {
+	var out CreditNote
+	invoiceID, reason, returns, refunds, restRef := sp.invoiceID, sp.reason, sp.returns, sp.refunds, sp.restRef
+	err := func() error {
 		t := rowops.Tenancy(ctx)
 		var (
 			branchID   uuid.UUID
@@ -296,7 +329,7 @@ func (s *Service) IssueCreditNote(ctx context.Context, invoiceID uuid.UUID, in C
 		if err != nil {
 			return err
 		}
-		if !allowedIn(ctx, permissions.CreditNoteCreate, branchID) {
+		if sp.checkPerm && !allowedIn(ctx, permissions.CreditNoteCreate, branchID) {
 			if allowedIn(ctx, permissions.InvoiceView, branchID) {
 				return apperr.New(apperr.KindAuthorization, "FORBIDDEN", "You can't take returns.")
 			}
@@ -446,8 +479,8 @@ func (s *Service) IssueCreditNote(ctx context.Context, invoiceID uuid.UUID, in C
 			applied = decimal.Zero
 		}
 		rest := grand.Sub(applied)
-		if in.RefundRestTo != nil && rest.IsPositive() {
-			refunds = []cleanPayment{{modeID: *in.RefundRestTo, amount: rest, reference: restRef}}
+		if sp.restTo != nil && rest.IsPositive() {
+			refunds = []cleanPayment{{modeID: *sp.restTo, amount: rest, reference: restRef}}
 		}
 		refunded := decimal.Zero
 		for _, r := range refunds {
@@ -481,6 +514,9 @@ func (s *Service) IssueCreditNote(ctx context.Context, invoiceID uuid.UUID, in C
 				moves = append(moves, inventory.Movement{BranchID: branchID, VariantID: l.item.variantID, Qty: l.ret.qty,
 					Type: inventory.MoveSaleReturn})
 			}
+		}
+		if !sp.postStock {
+			moves = nil // the caller already moved the goods
 		}
 		if err := inventory.Post(ctx, tx, inventory.Source{Type: "credit_note", ID: cnID}, moves,
 			inventory.PostOptions{AllowNegative: true}); err != nil {
@@ -549,8 +585,50 @@ func (s *Service) IssueCreditNote(ctx context.Context, invoiceID uuid.UUID, in C
 		return rowops.Record(ctx, tx, "billing.credit_note_issued", "credit_note", cnID, nil, map[string]any{
 			"number": cnNumber, "invoice_id": invoiceID, "invoice_number": number, "reason": reason,
 			"grand_total": out.GrandTotal, "refunded": out.Refunded, "lines": len(lines)})
-	})
+	}()
 	return out, err
+}
+
+// ReturnCreditLine is a quantity of an invoice line the customer did not keep.
+type ReturnCreditLine struct {
+	InvoiceItemID uuid.UUID
+	Qty           decimal.Decimal
+	// Restock records that the goods are back on the shelf.
+	Restock bool
+}
+
+// IssueReturnCreditNotesTx credits returned quantities inside the caller's
+// transaction, one credit note per invoice, without moving stock (the caller
+// has). The credit is applied to the invoice first and the rest is kept on
+// the customer's account. Used when goods come back at delivery.
+func (s *Service) IssueReturnCreditNotesTx(ctx context.Context, tx pgx.Tx, reason string, lines []ReturnCreditLine) ([]CreditNote, error) {
+	byInvoice := map[uuid.UUID][]cleanReturn{}
+	order := []uuid.UUID{}
+	for _, l := range lines {
+		if !l.Qty.IsPositive() {
+			continue
+		}
+		var invID uuid.UUID
+		var pos int
+		if err := tx.QueryRow(ctx, `SELECT invoice_id, position FROM invoice_items WHERE id = $1`, l.InvoiceItemID).
+			Scan(&invID, &pos); err != nil {
+			return nil, err
+		}
+		if _, ok := byInvoice[invID]; !ok {
+			order = append(order, invID)
+		}
+		byInvoice[invID] = append(byInvoice[invID], cleanReturn{position: pos, qty: l.Qty, restock: l.Restock})
+	}
+	out := make([]CreditNote, 0, len(order))
+	for _, invID := range order {
+		cn, err := s.issueCreditNoteTx(ctx, tx, creditNoteSpec{invoiceID: invID, reason: reason,
+			returns: byInvoice[invID], postStock: false, checkPerm: false})
+		if err != nil {
+			return nil, err
+		}
+		out = append(out, cn)
+	}
+	return out, nil
 }
 
 // remapFields renames field keys of a validation error (e.g. payments[0] → refunds[0]).
