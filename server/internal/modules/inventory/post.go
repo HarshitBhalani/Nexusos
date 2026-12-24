@@ -12,6 +12,7 @@ import (
 
 	"github.com/nexusos/nexusos/server/internal/shared/apperr"
 	"github.com/nexusos/nexusos/server/internal/shared/money"
+	"github.com/nexusos/nexusos/server/internal/shared/rowops"
 )
 
 // Movement types (stock_movements.movement_type).
@@ -79,6 +80,23 @@ func Post(ctx context.Context, tx pgx.Tx, src Source, moves []Movement, opt Post
 		return nil
 	}
 	t := tc(ctx)
+	// A18: every stock movement is posted on its branch's business date, so
+	// no path (dispatch, delivery, returns, documents) can post into a locked
+	// period or a closed FY.
+	checked := map[uuid.UUID]bool{}
+	for _, m := range moves {
+		if checked[m.BranchID] {
+			continue
+		}
+		checked[m.BranchID] = true
+		today, err := branchToday(ctx, tx, m.BranchID)
+		if err != nil {
+			return err
+		}
+		if err := rowops.CheckOpenPeriod(ctx, tx, today); err != nil {
+			return err
+		}
+	}
 	tracked, err := trackedVariants(ctx, tx, moves)
 	if err != nil {
 		return err
