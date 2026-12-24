@@ -27,8 +27,6 @@ func TestDatabaseRLSAndPrivilegeAudit(t *testing.T) {
 	nonTenantTables := map[string]bool{
 		"schema_migrations":     true,
 		"outbox_events":         true,
-		"audit_logs":            true,
-		"idempotency_keys":      true,
 		"permissions":           true,
 		"tax_rule_sets":         true,
 		"tax_rule_rows":         true,

@@ -15,6 +15,7 @@ import (
 	"github.com/jackc/pgx/v5/pgxpool"
 
 	"github.com/nexusos/nexusos/server/internal/access"
+	"github.com/nexusos/nexusos/server/internal/platform/database"
 	"github.com/nexusos/nexusos/server/internal/shared/apperr"
 	"github.com/nexusos/nexusos/server/internal/shared/respond"
 )
@@ -80,12 +81,16 @@ func Idempotency(pool *pgxpool.Pool, ttl time.Duration, log *slog.Logger) func(h
 			// Use a fresh context: the request context may be cancelled.
 			saveCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
 			defer cancel()
-			if cw.status >= 500 || cw.status == http.StatusTooManyRequests {
-				_, err = pool.Exec(saveCtx, `DELETE FROM idempotency_keys WHERE id = $1`, rec.id)
-			} else {
-				_, err = pool.Exec(saveCtx, `UPDATE idempotency_keys SET status = 'completed', response_status = $2,
-					response_body = $3 WHERE id = $1`, rec.id, cw.status, cw.buf.Bytes())
-			}
+			err = withKeyScope(saveCtx, pool, tenantID, userID, func(tx pgx.Tx) error {
+				var err error
+				if cw.status >= 500 || cw.status == http.StatusTooManyRequests {
+					_, err = tx.Exec(saveCtx, `DELETE FROM idempotency_keys WHERE id = $1`, rec.id)
+				} else {
+					_, err = tx.Exec(saveCtx, `UPDATE idempotency_keys SET status = 'completed', response_status = $2,
+						response_body = $3 WHERE id = $1`, rec.id, cw.status, cw.buf.Bytes())
+				}
+				return err
+			})
 			if err != nil {
 				log.ErrorContext(ctx, "idempotency: save result", "error", err)
 			}
@@ -100,10 +105,38 @@ type claimResult struct {
 	body   []byte
 }
 
+// withKeyScope runs fn in a transaction scoped to the key's tenant and user,
+// the only scope idempotency_keys rows are visible in (RLS).
+func withKeyScope(ctx context.Context, pool *pgxpool.Pool, tenantID, userID *uuid.UUID, fn func(pgx.Tx) error) error {
+	var tid, uid uuid.UUID
+	if tenantID != nil {
+		tid = *tenantID
+	}
+	if userID != nil {
+		uid = *userID
+	}
+	return pgx.BeginFunc(ctx, pool, func(tx pgx.Tx) error {
+		if err := database.SetScope(ctx, tx, tid, uid); err != nil {
+			return err
+		}
+		return fn(tx)
+	})
+}
+
 func claim(ctx context.Context, pool *pgxpool.Pool, tenantID, userID *uuid.UUID, key, route string, hash []byte, ttl time.Duration) (claimResult, error) {
+	var out claimResult
+	err := withKeyScope(ctx, pool, tenantID, userID, func(tx pgx.Tx) error {
+		var err error
+		out, err = claimTx(ctx, tx, tenantID, userID, key, route, hash, ttl)
+		return err
+	})
+	return out, err
+}
+
+func claimTx(ctx context.Context, tx pgx.Tx, tenantID, userID *uuid.UUID, key, route string, hash []byte, ttl time.Duration) (claimResult, error) {
 	for attempt := 0; attempt < 2; attempt++ {
 		id := uuid.Must(uuid.NewV7())
-		tag, err := pool.Exec(ctx, `
+		tag, err := tx.Exec(ctx, `
 			INSERT INTO idempotency_keys (id, tenant_id, user_id, idem_key, route, request_hash, status, expires_at)
 			VALUES ($1, $2, $3, $4, $5, $6, 'in_progress', $7)
 			ON CONFLICT ON CONSTRAINT idempotency_keys_scope_uq DO NOTHING`,
@@ -124,7 +157,7 @@ func claim(ctx context.Context, pool *pgxpool.Pool, tenantID, userID *uuid.UUID,
 			body           []byte
 			expiresAt      time.Time
 		)
-		err = pool.QueryRow(ctx, `
+		err = tx.QueryRow(ctx, `
 			SELECT id, route, request_hash, status, response_status, response_body, expires_at
 			FROM idempotency_keys
 			WHERE tenant_id IS NOT DISTINCT FROM $1 AND user_id IS NOT DISTINCT FROM $2 AND idem_key = $3`,
@@ -136,7 +169,7 @@ func claim(ctx context.Context, pool *pgxpool.Pool, tenantID, userID *uuid.UUID,
 			return claimResult{}, err
 		}
 		if time.Now().After(expiresAt) {
-			if _, err := pool.Exec(ctx, `DELETE FROM idempotency_keys WHERE id = $1`, existingID); err != nil {
+			if _, err := tx.Exec(ctx, `DELETE FROM idempotency_keys WHERE id = $1`, existingID); err != nil {
 				return claimResult{}, err
 			}
 			continue

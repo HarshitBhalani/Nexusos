@@ -87,7 +87,7 @@ func QueryTenant(ctx context.Context, tx pgx.Tx, tenantID uuid.UUID, p listq.Par
 	var w listq.Where
 	w.Add("a.tenant_id = ?", tenantID)
 	applyCommonFilters(&w, p, f)
-	return execQuery(ctx, tx, p, &w)
+	return execQuery(ctx, tx, p, &w, false)
 }
 
 // QueryPlatform executes a platform-level audit search (platform_admin,
@@ -99,7 +99,9 @@ func QueryPlatform(ctx context.Context, tx pgx.Tx, p listq.Params, tenantID *uui
 		w.Add("a.tenant_id = ?", *tenantID)
 	}
 	applyCommonFilters(&w, p, f)
-	return execQuery(ctx, tx, p, &w)
+	// Platform staff see that something happened in a tenant, not the tenant's
+	// data: before/after of tenant rows need a support grant (TenantAuditLogs).
+	return execQuery(ctx, tx, p, &w, true)
 }
 
 func applyCommonFilters(w *listq.Where, p listq.Params, f Filter) {
@@ -142,7 +144,11 @@ func applyCommonFilters(w *listq.Where, p listq.Params, f Filter) {
 	}
 }
 
-func execQuery(ctx context.Context, tx pgx.Tx, p listq.Params, w *listq.Where) ([]Entry, listq.Meta, error) {
+func execQuery(ctx context.Context, tx pgx.Tx, p listq.Params, w *listq.Where, maskTenantData bool) ([]Entry, listq.Meta, error) {
+	payload := "a.before, a.after"
+	if maskTenantData {
+		payload = "CASE WHEN a.tenant_id IS NULL THEN a.before END, CASE WHEN a.tenant_id IS NULL THEN a.after END"
+	}
 	fromSQL := "FROM audit_logs a LEFT JOIN users u ON u.id = a.actor_id " + w.SQL()
 	var total int
 	if err := tx.QueryRow(ctx, "SELECT count(*) "+fromSQL, w.Args()...).Scan(&total); err != nil {
@@ -153,7 +159,7 @@ func execQuery(ctx context.Context, tx pgx.Tx, p listq.Params, w *listq.Where) (
 	offsetArg := w.Arg(p.Offset())
 	rows, err := tx.Query(ctx, `
 		SELECT a.id, a.tenant_id, a.actor_type, a.actor_id, u.name, u.email::text,
-		       a.action, a.entity_type, a.entity_id, a.before, a.after, a.reason,
+		       a.action, a.entity_type, a.entity_id, `+payload+`, a.reason,
 		       a.request_id, host(a.ip), a.user_agent, a.occurred_at
 		`+fromSQL+`
 		ORDER BY `+p.OrderBy()+`
