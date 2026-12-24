@@ -1,8 +1,10 @@
-# NexusOS End-to-End 20-Workflow Suite (Playwright)
+# NexusOS browser smoke suite (Playwright): not yet runnable
 
-Covers all 20 PRD workflows from `docs/12-roadmap.md` against a running `docker compose up` stack (`api` + `worker` + `scheduler` + `web`).
+**Status:** this is a route smoke check, not a workflow acceptance suite. Each test signs in and checks that the pages for a PRD workflow area render; it does not create orders, invoices or payments through the UI. Playwright is not a dependency of `web/` (so `npm run lint`/`vitest` skip `e2e/`), and the suite has not been run. The workflows themselves are verified by the Go integration suite (`server/tests/integration`, against a real database) and the Vitest page tests.
 
-## Workflows Covered
+To make it real: add `@playwright/test` to `web/`, seed a tenant (owner, branch, product with stock, customer), and turn each block below into a flow that performs the workflow and checks its result.
+
+## Areas visited
 
 1. Registration, OTP email verification & sign-in (`/register`, `/register/verify`, `/login`)
 2. Guided tenant onboarding wizard & launch (`/t/:slug/onboarding`)
