@@ -5,6 +5,7 @@ import { useRef, useState } from 'react';
 import { ApiErrorState } from '@/components/feedback/ApiErrorState';
 import { describeFormError } from '@/components/forms/formErrors';
 import { usePermission } from '@/hooks/usePermission';
+import { toApiError } from '@/services/api';
 import { saveDownloadedFile } from '@/modules/dataio/api/dataioApi';
 import {
   PAPER_LABELS,
@@ -55,6 +56,14 @@ export function DocumentPrintButton({
       saveDownloadedFile(file);
     },
     onError: (err) => {
+      // The server has no headless browser (the default container image):
+      // printing from the browser still produces the same PDF.
+      if (toApiError(err).code === 'PDF_UNAVAILABLE') {
+        void message.warning(
+          'PDF download is not available on this server. Use Print and choose “Save as PDF”.',
+        );
+        return;
+      }
       void message.error(describeFormError(err));
     },
   });

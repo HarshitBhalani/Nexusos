@@ -2,6 +2,7 @@ import { screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import {
+  fail,
   ok,
   type MockApi,
   type MockReply,
@@ -143,6 +144,40 @@ afterEach(() => {
 });
 
 describe('advanced billing & receivables UI', () => {
+  it('points to browser print when the server cannot make PDFs', async () => {
+    const user = userEvent.setup();
+    const fin = invoiceDetail({
+      number: 'INV2627-00031',
+      status: 'finalised',
+      finalised_at: '2026-12-10T10:15:00Z',
+      version: 2,
+    });
+    api = setupMock((req) => {
+      if (req.method === 'GET' && req.path === '/api/v1/invoices/i-1') {
+        return ok(fin);
+      }
+      if (req.method === 'GET' && req.path.startsWith('/api/v1/print/render/')) {
+        return { status: 200, body: '<html><body>INV2627-00031</body></html>' };
+      }
+      if (req.method === 'GET' && req.path.startsWith('/api/v1/print/pdf/')) {
+        return fail(503, 'PDF_UNAVAILABLE');
+      }
+      if (req.method === 'GET' && req.path === '/api/v1/print-templates') {
+        return ok([]);
+      }
+      return undefined;
+    });
+
+    renderApp('/t/acme/management/billing/invoices/i-1');
+    await user.click(
+      await screen.findByRole('button', { name: /PDF \/ Print preview/i }, FIND_OPTS),
+    );
+    await user.click(await screen.findByRole('button', { name: /Download PDF/i }));
+    expect(
+      await screen.findByText(/PDF download is not available on this server/i, undefined, FIND_OPTS),
+    ).toBeInTheDocument();
+  });
+
   it('finalises a draft invoice and requests cancellation', async () => {
     const user = userEvent.setup();
     const draft = invoiceDetail();
